@@ -1,0 +1,411 @@
+; Blah's data model on Diem (RFC 8610 CDDL).
+;
+; Normative source: the decoders and encoders in Sources/BlahDiem. This file describes
+; their contract; where it and the code disagree, the code is right and this file is a
+; bug.
+;
+; This file extends Diem's CDDL and uses its rules (`profile-of`, `digest`,
+; `domain-name`, …). Validate with Diem's file first, from the pinned Diem revision:
+;
+;   cat diem/CDDL/diem.cddl CDDL/blahdiem.cddl > combined.cddl
+;
+; and select a rule below as the root. Every encoding follows Diem's rules: canonical
+; CBOR, integer or application-ID map keys, and lists only in arrays.
+;
+; Blah's application ID is "com.blahim". Blah writes exactly two Diem fields under it:
+; its map in profile content, and the signed statement in a proof. A device-link grant
+; may also carry Blah's opaque metadata there.
+;
+; Unknown keys: inside Blah's profile map, decoders ignore keys they do not know, and
+; publishing Blah content replaces the whole map. Blah's own records (statements,
+; challenges) keep unknown integer keys and application fields, so a statement
+; re-encodes to the exact bytes the DC issued.
+
+; The root: any Blah encoding that travels or is signed on its own.
+blah-record =
+  blah-profile /
+  blah-proof /
+  invocation-challenge /
+  client-namespace /
+  blah-device-link-grant
+
+; Blah record tags at key 0; key 1 is version 1. Tags 14–20 are retired and never
+; reused. Sources/BlahDiem/BlahDiemWire.swift.
+blah-tag-login = 3
+blah-tag-invocation-challenge = 4
+blah-tag-invocation-statement = 5
+blah-tag-oauth-consent = 6
+blah-tag-account-link = 8
+blah-tag-dc-admin = 9
+blah-tag-client-namespace = 10
+
+; Integer keys and application fields Blah's decoders do not interpret.
+blah-unknown<last> = ( diem-extensions<last>, application-fields )
+
+int64 = -9223372036854775808..9223372036854775807
+
+; A challenge nonce: 32 random bytes.
+nonce = bstr .size 32
+
+; ---------------------------------------------------------------------------------------
+; Profiles — Sources/BlahDiem/BlahProfiles.swift, DCProfile.swift, ApplicationProfile.swift
+; ---------------------------------------------------------------------------------------
+
+; A Diem profile whose content holds Blah's map under "com.blahim". Every domain of a
+; user, bot or channel profile is a public username candidate.
+blah-profile =
+  user-profile /
+  channel-profile /
+  bot-profile /
+  sticker-set-profile /
+  dc-profile /
+  application-profile
+
+user-profile = profile-of<blah-profile-content<[0*16 domain-name], user-field>>
+channel-profile = profile-of<blah-profile-content<[0*16 domain-name], channel-field>>
+bot-profile = profile-of<blah-profile-content<[0*16 domain-name], bot-field>>
+; A sticker or custom-emoji set: its one domain is its short name.
+sticker-set-profile = profile-of<blah-profile-content<[domain-name], sticker-set-field>>
+; A DC keeps at least one discovery domain.
+dc-profile = profile-of<blah-profile-content<[1*16 domain-name], dc-field>>
+; An application's first domain names it to DCs and OAuth.
+application-profile = profile-of<blah-profile-content<[1*16 domain-name], application-field>>
+
+; Diem's signed profile content with Blah's map. Other applications' fields (at most 15
+; besides Blah's) and later Diem keys are kept when Blah content is republished.
+blah-profile-content<domains, field> = {
+  profile-content-header<domains>,
+  diem-extensions<9>,
+  "com.blahim": field,
+  0*15 application-id => any,
+}
+
+; Profile kinds, at key 0 of Blah's map.
+profile-kind-user = 1
+profile-kind-channel = 2
+profile-kind-bot = 3
+profile-kind-sticker-set = 4
+profile-kind-dc = 5
+profile-kind-application = 6
+
+; User, bot, channel and sticker-set maps: the kind and the account hosting, or null
+; while unhosted. Account numbers stay below each kind's MTProto ID space.
+user-field = hosted-field<profile-kind-user, 1..9007199254740990>
+bot-field = hosted-field<profile-kind-bot, 1..9007199254740990>
+channel-field = hosted-field<profile-kind-channel, 1..997852516351>
+sticker-set-field = hosted-field<profile-kind-sticker-set, 1..9223372036854775806>
+
+hosted-field<kind, account> = {
+  0: kind,
+  1: home<account> / null,
+  blah-unknown<1>,
+}
+
+; The DC hosting an account and the account it allocated there. A later epoch is a new
+; account. Proofs and client namespaces rely on it.
+home<account> = {
+  0: digest,                       ; the home DC's identity ID
+  1: positive-int64,               ; epoch
+  2: unix-time,                    ; expiresAt: the delegation ends at this time
+  3: account / null,               ; the allocated account, once known
+  blah-unknown<3>,
+}
+
+; A DC: where clients and peer DCs reach it. A DC is also a special user, account
+; 777000 in epoch 1, hosted by its own identity until the profile expires; that home is
+; implied, not encoded.
+dc-field = {
+  0: profile-kind-dc,
+  ? 1: any,                        ; not used by DCs; ignored
+  2: [1*8 dc-endpoint],            ; MTProto endpoints for clients, distinct
+  3: [0*8 tcp-endpoint],           ; BIDCOM endpoints for peer DCs, distinct; TCP only
+  4: tstr .size (1..8192),         ; MTProto RSA public key, PEM; not a Diem key
+  ; The DC's database generation; a new one starts a new client namespace.
+  5: positive-int64 / null,
+  blah-unknown<5>,
+}
+
+dc-endpoint = tcp-endpoint / websocket-endpoint
+
+tcp-endpoint = {
+  endpoint-address,
+  3: 0,                            ; TCP
+  4: null,
+  blah-unknown<4>,
+}
+
+websocket-endpoint = {
+  endpoint-address,
+  3: 1,                            ; WebSocket
+  4: websocket-path,
+  blah-unknown<4>,
+}
+
+endpoint-address = (
+  0: endpoint-host,
+  1: 1..65535,                     ; port
+  2: bool,                         ; TLS, independent of the transport
+)
+
+; A DNS name or IP address: ASCII letters, digits, "-", "." and ":".
+endpoint-host = endpoint-host-syntax .and endpoint-host-length
+endpoint-host-syntax = tstr .regexp "[0-9A-Za-z.:\\-]+"
+endpoint-host-length = tstr .size (1..253)
+
+; An absolute HTTP request path, optionally with a query: printable ASCII except "#"
+; and "\", starting with "/" but not "//". At most 2,048 bytes.
+websocket-path = websocket-path-syntax .and websocket-path-length
+websocket-path-syntax = tstr .regexp "/([!-\"$-.0-\\[\\]-~][!-\"$-\\[\\]-~]*)?"
+websocket-path-length = tstr .size (1..2048)
+
+; Client software that connects to any DC. It has no home. Its MTProto api_id and
+; api_hash derive from its identity ID (ApplicationWirePair), not from this map.
+application-field = {
+  0: profile-kind-application,
+  ? 1: any,                        ; not used by applications; ignored
+  2: tstr .size (1..256),          ; display name
+  3: https-url / null,             ; where users obtain the application
+  4: application-bot / null,
+  5: oauth-client / null,
+  6: push-proxies / null,
+  ; Enabled versions: at most 256 strictly increasing boundaries. Each starts a range
+  ; running up to the next; ranges alternate enabled and disabled, starting enabled,
+  ; so versions below the first are disabled. Null enables every version; an empty
+  ; list enables none.
+  7: [0*256 int64] / null,
+  blah-unknown<7>,
+}
+
+; The application's bot: an identity hosted by a DC.
+application-bot = {
+  0: digest,                       ; the bot's identity ID
+  1: digest,                       ; its home DC's identity ID
+  blah-unknown<1>,
+}
+
+; OAuth client data for Sign in with Blah.
+oauth-client = {
+  0: bool,                         ; public client: holds no credentials, uses PKCE
+  1: [1*16 redirect-uri],          ; exact redirect URIs, distinct
+  2: [0*8 client-key],             ; private_key_jwt keys, distinct key IDs
+  blah-unknown<2>,
+}
+
+; A public key for RFC 7523 private_key_jwt client assertions. Algorithm codes match
+; Diem's key algorithms.
+client-key = {
+  0: printable-ascii .and (tstr .size (1..128)),   ; JWS "kid"
+  (
+    1: 1, 2: bstr .size 32 //      ; JWS EdDSA: Ed25519
+    1: 2, 2: bstr .size 65         ; JWS ES256: SEC1 uncompressed P-256, first byte 0x04
+  ),
+  blah-unknown<2>,
+}
+
+; The application's push reverse proxies.
+push-proxies = {
+  0: https-url,                    ; where a DC obtains stand-in provider credentials
+  1: apns-proxy / null,
+  2: web-push-proxy / null,
+  blah-unknown<2>,
+}
+
+apns-proxy = {
+  0: printable-ascii .and (tstr .size (1..255)),   ; apns-topic: the app's bundle ID
+  1: https-url,                    ; production proxy
+  2: https-url,                    ; sandbox proxy
+  blah-unknown<2>,
+}
+
+web-push-proxy = {
+  0: https-url,                    ; proxy
+  1: bstr .size 65,                ; VAPID public key: SEC1 uncompressed P-256 (0x04…)
+  blah-unknown<1>,
+}
+
+; ASCII 0x21–0x7E.
+printable-ascii = tstr .regexp "[!-~]+"
+
+; An absolute "https://" URL with a host and no fragment: printable ASCII except "#"
+; and "\", at most 2,048 bytes.
+https-url = https-url-syntax .and url-length
+https-url-syntax = tstr .regexp "https://[!-\"$-.0->@-\\[\\]-~][!-\"$-\\[\\]-~]*"
+
+; An absolute URI with a scheme and no fragment, of printable ASCII except "#" and "\".
+; Native apps may use private-use schemes (RFC 8252). At most 2,048 bytes.
+redirect-uri = redirect-uri-syntax .and url-length
+redirect-uri-syntax = tstr .regexp "[A-Za-z][A-Za-z0-9+.\\-]*:[!-\"$-\\[\\]-~]+"
+
+url-length = tstr .size (1..2048)
+
+; ---------------------------------------------------------------------------------------
+; Proofs — Sources/BlahDiem/BlahProof.swift
+; ---------------------------------------------------------------------------------------
+
+; A device's proof of a DC-issued statement: Diem's proof whose "com.blahim" value is the
+; statement's record itself, so the statement's encoding is exactly the bytes the DC
+; issued. The DC verifies it against the identity's current profile.
+blah-proof = blah-proof-of<blah-statement>
+
+blah-proof-of<statement> = signed-message-of<{
+  proof-header,
+  diem-extensions<3>,
+  "com.blahim": statement,
+}>
+
+; Before signing, a device checks that the statement expires within 120 seconds and is
+; for this identity, from its home DC.
+blah-statement =
+  login-challenge /
+  invocation-statement /
+  oauth-consent-challenge /
+  account-link-challenge /
+  dc-admin-challenge
+
+; The DC's address in a statement.
+dc-address<domain-key, id-key> = (
+  domain-key => domain-name,       ; discovery domain
+  id-key => digest,                ; identity ID
+)
+
+; A one-attempt challenge to sign up or sign in over one MTProto session.
+; Sources/BlahDiem/LoginChallenge.swift.
+login-challenge = {
+  0: blah-tag-login,
+  1: 1,
+  2: 1 / 2,                        ; sign up, sign in
+  3: nonce,
+  4: unix-time,                    ; expiresAt
+  5: digest,                       ; identity ID
+  6: digest,                       ; device ID
+  7: digest,                       ; digest of the profile the device signs in with
+  dc-address<8, 9>,
+  10: 1..18446744073709551615,     ; MTProto auth_key_id, as unsigned bits; never 0
+  11: 1..18446744073709551615,     ; MTProto session ID; never 0
+  blah-unknown<11>,
+}
+
+; A DC's one-use challenge for an identity-proven MTProto call. It travels as bytes
+; inside an invocation statement. Sources/BlahDiem/IdentityInvocationProof.swift.
+invocation-challenge = {
+  0: blah-tag-invocation-challenge,
+  1: 1,
+  2: domain-name,                  ; serves the profile the DC verifies against
+  3: nonce,
+  4: unix-time,                    ; expiresAt
+  5: digest,                       ; the issuing DC's identity ID
+  6: 1..18446744073709551615,      ; transport key ID, as unsigned bits; never 0
+  7: 1..18446744073709551615,      ; session ID; never 0
+  blah-unknown<7>,
+}
+
+; A challenge and the digest of the exact wrapped MTProto query it authorizes.
+invocation-statement = {
+  0: blah-tag-invocation-statement,
+  1: 1,
+  2: bstr .cbor invocation-challenge,
+  3: 1,                            ; digest algorithm: SHA-512
+  4: bstr .size 64,                ; SHA-512 of the payload
+  blah-unknown<4>,
+}
+
+; A consent to one OAuth authorization-code request, signed only when it equals what
+; the user reviewed. Sources/BlahDiem/OAuthConsentChallenge.swift.
+oauth-consent-challenge = {
+  0: blah-tag-oauth-consent,
+  1: 1,
+  dc-address<2, 3>,
+  4: nonce,
+  5: unix-time,                    ; expiresAt
+  6: 1..2147483647,                ; MTProto api_id of the app
+  7: tstr .size (1..256),          ; app name
+  8: 0..9223372036854775807,       ; app version
+  9: tstr .size (1..2048),         ; redirect URI
+  10: [1*16 tstr .size (1..64)],   ; scopes: distinct, in ascending byte order
+  11: tstr .regexp "[A-Za-z0-9_\\-]{43}",  ; PKCE code challenge, base64url
+  12: tstr .size (0..1024),        ; state
+  13: tstr .size (0..1024),        ; OIDC nonce
+  blah-unknown<13>,
+}
+
+; A device's approval of one read or change of an external-account link, signed only
+; when it equals the request the user reviewed. Absent optional values encode as empty
+; strings. Sources/BlahDiem/AccountLinkChallenge.swift.
+account-link-challenge = {
+  0: blah-tag-account-link,
+  1: 1,
+  dc-address<2, 3>,
+  4: nonce,
+  5: unix-time,                    ; expiresAt
+  account-link-operation,
+  7: 1,                            ; provider
+  blah-unknown<12>,
+}
+
+account-link-operation = (
+  ; Read the link.
+  6: 1, 8: h'', 9: h'', 10: "", 11: "", 12: "" //
+  ; Start linking, optionally replacing an existing external account.
+  6: 2, 8: h'', 9: h'', 10: "", 11: external-account / "", 12: "" //
+  ; Confirm: binds the provider-verified external account (key 10) to the identity
+  ; (key 8) for the provider request (key 9), replacing key 11.
+  6: 3, 8: digest, 9: bstr .size 32, 10: external-account,
+    11: external-account / "", 12: tstr .size (0..256) //
+  ; Unlink the external account.
+  6: 4, 8: h'', 9: h'', 10: external-account, 11: "", 12: ""
+)
+
+; A positive decimal account number that fits a signed 64-bit integer, without
+; leading zeros.
+external-account = tstr .regexp "[1-9][0-9]{0,18}"
+
+; A one-use approval of one DC administration request, signed only when it equals the
+; request the user reviewed. Sources/BlahDiem/DCAdminChallenge.swift.
+dc-admin-challenge = {
+  0: blah-tag-dc-admin,
+  1: 1,
+  dc-address<2, 3>,
+  4: nonce,
+  5: unix-time,                    ; expiresAt
+  dc-admin-operation,
+  blah-unknown<8>,
+}
+
+dc-admin-operation = (
+  ; Read the administration document.
+  6: 1, 7: 0, 8: h'' //
+  ; Replace the document at revision key 7.
+  6: 2, 7: 1..9223372036854775806, 8: bstr .size (1..131072) //
+  ; Ask a bot's owner to let the bot speak for the application the document names.
+  6: 3, 7: 0, 8: bstr .size (1..131072)
+)
+
+; ---------------------------------------------------------------------------------------
+; Client namespace — Sources/BlahDiem/BlahClientNamespace.swift
+; ---------------------------------------------------------------------------------------
+
+; The boundary of a client's cached state for one account. Never decoded: its storage
+; name is the lowercase hex SHA-256 of this exact encoding, so it has no other keys.
+client-namespace = {
+  0: blah-tag-client-namespace,
+  1: 1,
+  2: digest,                       ; identity ID
+  dc-address<3, 4>,                ; the home DC
+  5: positive-int64,               ; the DC's database generation, pinned by the app
+  6: positive-int64,               ; home epoch
+}
+
+; ---------------------------------------------------------------------------------------
+; Device linking — Sources/BlahDiem/DeviceLink.swift
+; ---------------------------------------------------------------------------------------
+
+; Diem's device-link grant as Blah accepts it: a user profile whose home is active and
+; has an allocated account, and optionally Blah's opaque metadata. The metadata carries
+; no authority and is allowed only when key 4 transfers the identity seed. The code
+; travels in the QR URL's "blah" parameter.
+blah-device-link-grant = {
+  device-link-grant-header<user-profile>,
+  diem-extensions<4>,
+  ? "com.blahim": bstr .size (0..16384),
+  application-fields,
+}

@@ -14,7 +14,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test Swift contracts
-        run: swift test -j 4
+        # CDDLSampleTests also writes the code's encodings for the CDDL check.
+        run: CDDL_SAMPLES="$PWD/.build/cddl-samples.txt" swift test -j 4
+      - name: Install the CDDL reference validator
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ruby
+          gem install --no-document cddl -v 0.12.14
+      - name: Check the code's encodings against CDDL
+        # Blah's CDDL extends the pinned Diem revision's, checked with Diem's checker.
+        run: >-
+          ruby .build/checkouts/diem/Scripts/check-cddl.rb .build/cddl-samples.txt
+          .build/checkouts/diem/CDDL/diem.cddl CDDL/blahdiem.cddl
 
   apple:
     name: Apple cryptography

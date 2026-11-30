@@ -56,6 +56,12 @@ validate required fields and keep unknown integer keys and application fields, s
 statement re-encodes to the bytes it was decoded from. Tags 14–20 are retired and never
 reused; device-link records are Diem's.
 
+`CDDL/blahdiem.cddl` describes this data model in RFC 8610 CDDL: Blah's profile maps,
+statements, client namespace and device-link grant. It extends the pinned Diem
+revision's `CDDL/diem.cddl`, which is concatenated before it for validation. CI checks
+it against the code with Diem's `Scripts/check-cddl.rb`, using the encodings and
+rejected alterations that `CDDLSampleTests` writes.
+
 ## Linking another device
 
 Blah links devices with Diem's QR device linking; see
