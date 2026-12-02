@@ -45,6 +45,22 @@ import Testing
     #expect(throws: BlahError.invalidProfile) {
       try UserProfile.fields(for: HostedContent(home: Home(dc: Fixture.dcID, epoch: 0, expiresAt: 1)))
     }
+    // A community takes Telegram's non-regular channel IDs, both ends inclusive.
+    for account: Int64 in [1_002_147_483_649, 2_999_999_999_999] {
+      let content = HostedContent(home: Fixture.home(account: account))
+      let community = try await BasicIdentity<CommunityProfile>(content, using: backend)
+      #expect(try CommunityProfile(encoding: community.profile.encoding).home?.account == account)
+      #expect(throws: BlahError.invalidProfile) { try ChannelProfile.fields(for: content) }
+    }
+    for account: Int64 in [1_002_147_483_648, 3_000_000_000_000, 997_852_516_351, 5, 0, -1] {
+      #expect(throws: BlahError.invalidProfile) {
+        try CommunityProfile.fields(for: HostedContent(home: Fixture.home(account: account)))
+      }
+    }
+    #expect(throws: BlahError.invalidProfile) {
+      try ChannelProfile.fields(for: HostedContent(home: Fixture.home(account: 2_999_999_999_999)))
+    }
+    _ = try ChannelProfile.fields(for: HostedContent(home: Fixture.home(account: 997_852_516_351)))
   }
 
   @Test func aStickerSetHasExactlyOneShortName() async throws {
@@ -76,6 +92,16 @@ import Testing
     }
     #expect(decoded.home == Fixture.home())
     #expect(throws: BlahError.invalidProfile) { try UserProfile(record: channel.profile.record) }
+    let community = try await BasicIdentity<CommunityProfile>(
+      HostedContent(home: Fixture.home()), using: backend)
+    guard case .community(let decodedCommunity) = try AnyBlahProfile(encoding: community.profile.encoding)
+    else {
+      Issue.record("Expected a community profile")
+      return
+    }
+    #expect(decodedCommunity.home == Fixture.home())
+    #expect(throws: BlahError.invalidProfile) { try ChannelProfile(record: community.profile.record) }
+    #expect(throws: BlahError.invalidProfile) { try CommunityProfile(record: channel.profile.record) }
     let plain = try await BasicIdentity<ProfileRecord>(ProfileFields(), using: backend)
     #expect(throws: BlahError.invalidProfile) { try AnyBlahProfile(record: plain.profile) }
   }

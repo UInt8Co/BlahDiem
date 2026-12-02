@@ -41,7 +41,7 @@ public struct Home: Hashable, Sendable {
   public func isActive(at time: UInt64) -> Bool { time < expiresAt }
 }
 
-/// The content of a user, bot or channel profile.
+/// The content of a user, bot, channel or community profile.
 public struct HostedContent: Hashable, Sendable {
   public var home: Home?
   /// The domains that serve the profile. Every one is a public username candidate.
@@ -149,6 +149,36 @@ public struct ChannelProfile: BlahProfile {
   public var username: DomainName? { content.username }
 }
 
+/// A community's profile.
+public struct CommunityProfile: BlahProfile {
+  /// CBOR field keys in the map at ``BlahProfile/application`` in the signed profile
+  /// content.
+  public static let cborKeyKind: UInt64 = UserProfile.cborKeyKind
+  public static let cborKeyHome: UInt64 = UserProfile.cborKeyHome
+
+  public let record: ProfileRecord
+  public let content: HostedContent
+
+  public init(record: ProfileRecord) throws(BlahError) {
+    content = try HostedRecord.decode(record.fields, kind: .community)
+    self.record = record
+  }
+
+  public static func fields(for content: HostedContent) throws(BlahError) -> ProfileFields {
+    try HostedRecord.encode(content, kind: .community)
+  }
+
+  public static func content(_ content: HostedContent, replacingDomains domains: [DomainName])
+    throws(BlahError) -> HostedContent
+  {
+    try HostedRecord.replacing(content, domains: domains, kind: .community)
+  }
+
+  public var home: Home? { content.home }
+  /// The first domain.
+  public var username: DomainName? { content.username }
+}
+
 /// A sticker or custom-emoji set's profile.
 public struct StickerSetProfile: BlahProfile {
   /// CBOR field keys in the map at ``BlahProfile/application`` in the signed profile
@@ -206,6 +236,7 @@ public enum AnyBlahProfile: BlahProfile {
     case user(HostedContent)
     case bot(HostedContent)
     case channel(HostedContent)
+    case community(HostedContent)
     case stickerSet(StickerSetProfile.Content)
     case dc(DCProfile.Content)
     case application(ApplicationProfile.Content)
@@ -216,6 +247,7 @@ public enum AnyBlahProfile: BlahProfile {
       case .user: self = .user(try HostedRecord.decode(fields, kind: .user))
       case .bot: self = .bot(try HostedRecord.decode(fields, kind: .bot))
       case .channel: self = .channel(try HostedRecord.decode(fields, kind: .channel))
+      case .community: self = .community(try HostedRecord.decode(fields, kind: .community))
       case .stickerSet:
         let hosted = try HostedRecord.decode(fields, kind: .stickerSet)
         self = .stickerSet(.init(home: hosted.home, shortName: hosted.domains[0]))
@@ -228,6 +260,7 @@ public enum AnyBlahProfile: BlahProfile {
   case user(UserProfile)
   case bot(BotProfile)
   case channel(ChannelProfile)
+  case community(CommunityProfile)
   case stickerSet(StickerSetProfile)
   case dc(DCProfile)
   case application(ApplicationProfile)
@@ -237,6 +270,7 @@ public enum AnyBlahProfile: BlahProfile {
     case .user: self = .user(try UserProfile(record: record))
     case .bot: self = .bot(try BotProfile(record: record))
     case .channel: self = .channel(try ChannelProfile(record: record))
+    case .community: self = .community(try CommunityProfile(record: record))
     case .stickerSet: self = .stickerSet(try StickerSetProfile(record: record))
     case .dc: self = .dc(try DCProfile(record: record))
     case .application: self = .application(try ApplicationProfile(record: record))
@@ -248,6 +282,7 @@ public enum AnyBlahProfile: BlahProfile {
     case .user(let c): try UserProfile.fields(for: c)
     case .bot(let c): try BotProfile.fields(for: c)
     case .channel(let c): try ChannelProfile.fields(for: c)
+    case .community(let c): try CommunityProfile.fields(for: c)
     case .stickerSet(let c): try StickerSetProfile.fields(for: c)
     case .dc(let c): try DCProfile.fields(for: c)
     case .application(let c): try ApplicationProfile.fields(for: c)
@@ -262,6 +297,8 @@ public enum AnyBlahProfile: BlahProfile {
     case .user(let c): .user(try UserProfile.content(c, replacingDomains: domains))
     case .bot(let c): .bot(try BotProfile.content(c, replacingDomains: domains))
     case .channel(let c): .channel(try ChannelProfile.content(c, replacingDomains: domains))
+    case .community(let c):
+      .community(try CommunityProfile.content(c, replacingDomains: domains))
     case .stickerSet(let c):
       .stickerSet(try StickerSetProfile.content(c, replacingDomains: domains))
     case .dc(let c): .dc(try DCProfile.content(c, replacingDomains: domains))
@@ -275,6 +312,7 @@ public enum AnyBlahProfile: BlahProfile {
     case .user(let p): p.record
     case .bot(let p): p.record
     case .channel(let p): p.record
+    case .community(let p): p.record
     case .stickerSet(let p): p.record
     case .dc(let p): p.record
     case .application(let p): p.record
@@ -286,6 +324,7 @@ public enum AnyBlahProfile: BlahProfile {
     case .user(let p): .user(p.content)
     case .bot(let p): .bot(p.content)
     case .channel(let p): .channel(p.content)
+    case .community(let p): .community(p.content)
     case .stickerSet(let p): .stickerSet(p.content)
     case .dc(let p): .dc(p.content)
     case .application(let p): .application(p.content)
@@ -297,6 +336,7 @@ public enum AnyBlahProfile: BlahProfile {
     case .user(let p): p.home
     case .bot(let p): p.home
     case .channel(let p): p.home
+    case .community(let p): p.home
     case .stickerSet(let p): p.home
     case .dc(let p): p.home
     case .application(let p): p.home
@@ -371,13 +411,15 @@ enum HostedRecord {
 
   static func validate(_ content: HostedContent, kind: ProfileKind) throws(BlahError) {
     if let home = content.home {
-      let accountLimit: Int64 = switch kind {
-      case .user, .bot, .dc, .application: 9_007_199_254_740_991
-      case .channel: 997_852_516_352
-      case .stickerSet: .max
+      // Account numbers stay within each kind's MTProto ID space.
+      let accounts: ClosedRange<Int64> = switch kind {
+      case .user, .bot, .dc, .application: 1...9_007_199_254_740_990
+      case .channel: 1...997_852_516_351
+      case .community: 1_002_147_483_649...2_999_999_999_999
+      case .stickerSet: 1...(.max - 1)
       }
       guard (1...UInt64(Int64.max)).contains(home.epoch), home.expiresAt <= UInt64(Int64.max),
-        home.account.map({ $0 > 0 && $0 < accountLimit }) ?? true
+        home.account.map(accounts.contains) ?? true
       else { throw .invalidProfile }
     }
     let domainCount = kind == .stickerSet

@@ -16,6 +16,8 @@ import Testing
       .dc(.init(domains: domains, endpoints: [.init(host: "dc.example", port: 443, tls: true)],
         bidcomEndpoints: [], transportPublicKey: "rsa")),
       .user(.init(home: nil)), .channel(.init(home: Fixture.home())),
+      .community(.init(home: Fixture.home(account: 1_002_147_483_649), domains: domains)),
+      .community(.init(home: Fixture.home())),
     ]
     for content in contents {
       var identity = try await BasicIdentity<AnyBlahProfile>(content, using: backend)
@@ -75,6 +77,13 @@ import Testing
     try await identity.profile.verify(using: backend)
     await #expect(throws: BlahError.invalidProfile) {
       try await AnyBlahProfile(verifying: identity.profile.encoding, using: backend)
+    }
+    // A community's account is valid for a user but outside the channel range.
+    var community = try UserProfile.fields(for: HostedContent(home: Fixture.home(account: 1_002_147_483_649)))
+    community.blah[UserProfile.cborKeyKind] = .unsigned(2)
+    let channel = try await BasicIdentity<ProfileRecord>(community, using: backend)
+    await #expect(throws: BlahError.invalidProfile) {
+      try await AnyBlahProfile(verifying: channel.profile.encoding, using: backend)
     }
   }
 

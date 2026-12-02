@@ -52,10 +52,11 @@ nonce = bstr .size 32
 ; ---------------------------------------------------------------------------------------
 
 ; A Diem profile whose content holds Blah's map under "com.blahim". Every domain of a
-; user, bot or channel profile is a public username candidate.
+; user, bot, channel or community profile is a public username candidate.
 blah-profile =
   user-profile /
   channel-profile /
+  community-profile /
   bot-profile /
   sticker-set-profile /
   dc-profile /
@@ -63,6 +64,7 @@ blah-profile =
 
 user-profile = profile-of<blah-profile-content<[0*16 domain-name], user-field>>
 channel-profile = profile-of<blah-profile-content<[0*16 domain-name], channel-field>>
+community-profile = profile-of<blah-profile-content<[0*16 domain-name], community-field>>
 bot-profile = profile-of<blah-profile-content<[0*16 domain-name], bot-field>>
 ; A sticker or custom-emoji set: its one domain is its short name.
 sticker-set-profile = profile-of<blah-profile-content<[domain-name], sticker-set-field>>
@@ -87,12 +89,15 @@ profile-kind-bot = 3
 profile-kind-sticker-set = 4
 profile-kind-dc = 5
 profile-kind-application = 6
+profile-kind-community = 7
 
-; User, bot, channel and sticker-set maps: the kind and the account hosting, or null
-; while unhosted. Account numbers stay below each kind's MTProto ID space.
+; User, bot, channel, community and sticker-set maps: the kind and the account hosting,
+; or null while unhosted. Account numbers stay within each kind's MTProto ID space: a
+; community's is Telegram's non-regular channel band.
 user-field = hosted-field<profile-kind-user, 1..9007199254740990>
 bot-field = hosted-field<profile-kind-bot, 1..9007199254740990>
 channel-field = hosted-field<profile-kind-channel, 1..997852516351>
+community-field = hosted-field<profile-kind-community, 1002147483649..2999999999999>
 sticker-set-field = hosted-field<profile-kind-sticker-set, 1..9223372036854775806>
 
 hosted-field<kind, account> = {

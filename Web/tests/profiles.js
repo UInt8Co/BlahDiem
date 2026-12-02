@@ -41,6 +41,7 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
   for(const [kind, tag, domain, account] of [
     ['user', 1, 'person.example.org', '1000000'],
     ['channel', 2, 'channel.example.org', '997852516351'],
+    ['community', 7, 'community.example.org', '2999999999999'],
     ['bot', 3, 'helperbot.example.org', '1000001'],
     ['stickerSet', 4, 'stickers.example.org', '9223372036854775806']
   ]) {
@@ -118,7 +119,14 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
     const untrustedDevice = decode(added.profile), otherCertificate = decode(untrustedDevice[3][1]);
     otherCertificate[1][0] ^= 1; untrustedDevice[3][1] = bytes(encode(otherCertificate));
     await rejectsWith(() => publicInfo(encode(untrustedDevice)), 'invalidSignature');
-    await rejects(() => perform('account', {account: kind === 'channel' ? '997852516352' : '9223372036854775807'}));
+    // Each kind numbers accounts from its own MTProto ID space.
+    const outside = {channel: ['997852516352', '1002147483649'],
+      community: ['1002147483648', '3000000000000', '5']}[kind] ?? ['9223372036854775807'];
+    for(const value of outside) await rejects(() => perform('account', {account: value}));
+    if(kind === 'community') {
+      const first = await perform('account', {account: '1002147483649'});
+      check((await publicInfo(first.profile)).home.account === '1002147483649', 'community band start');
+    }
     const invocation = encode({0: 4, 1: 1, 2: domain, 3: nonce, 4: expires, 5: dc, 6: keyID, 7: sessionID});
     const query = bytes([1, 2, 3, 4]);
     const invokeExtra = {challengeKind: 'invocation', challenge: invocation, approvedChallenge: invocation,
@@ -239,7 +247,7 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
     const map = blah(adopted.profile);
     check(map[1][1] === 7 && map[1][3] === 4242 && map[1][2] === base.now + 180 * 86400, 'Create adopts supplied home');
     check(adopted.domains.join() === 'moved.example.org,other.example.org' && adopted.account === '4242', 'Create adopts supplied domains');
-    await rejects(() => diem.identityOperation({...request, kind: 'channel'}, signer));
+    for(const kind of ['channel', 'community']) await rejects(() => diem.identityOperation({...request, kind}, signer));
     await rejects(() => diem.identityOperation({...request, domain: 'unlisted.example.org'}, signer));
   }
 

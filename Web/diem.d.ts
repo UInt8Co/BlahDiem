@@ -20,7 +20,7 @@ export type IdentityInput = Omit<IdentityInputFields, OptionalIdentityField>
 /** Verified public facts. All integers are exact decimal strings; IDs are lowercase hex. */
 export interface ProfileInfo {
   id: string;
-  kind: 'user' | 'channel' | 'bot' | 'stickerSet' | 'dc' | 'application';
+  kind: 'user' | 'channel' | 'community' | 'bot' | 'stickerSet' | 'dc' | 'application';
   generation: string;
   revision: string;
   notBefore: string;

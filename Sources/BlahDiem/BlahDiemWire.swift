@@ -27,6 +27,7 @@ enum ProfileKind: UInt64 {
   case stickerSet = 4
   case dc = 5
   case application = 6
+  case community = 7
 }
 
 /// Decoding helpers that map Diem encoding errors to one Blah error.

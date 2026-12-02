@@ -54,7 +54,8 @@ import Testing
     for content: AnyBlahProfile.Content in [
       .user(.init(home: home, domains: [original])),
       .bot(.init(home: home, domains: [original])),
-      .channel(.init(home: home, domains: [original]))
+      .channel(.init(home: home, domains: [original])),
+      .community(.init(home: Fixture.home(account: 2_999_999_999_999), domains: [original])),
     ] {
       let transport = FakeProfileHost()
       let host = ProfileHostingClient(domain: try DomainName("id.example"), http: transport)
@@ -63,7 +64,7 @@ import Testing
         solver: PortableProofOfWorkSolver())
       #expect(identity.profile.domains == [original])
       #expect(claim.profile.domains.map(\.name) == ["original.example", "alice.id.example"])
-      #expect(claim.profile.home == home)
+      #expect(claim.profile.home == identity.profile.home)
       try await claim.profile.verify(using: backend)
       try await host.publish(claim, solver: PortableProofOfWorkSolver())
       try await host.publish(claim, solver: PortableProofOfWorkSolver())

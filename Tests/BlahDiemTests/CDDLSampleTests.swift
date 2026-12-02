@@ -51,6 +51,29 @@ import Testing
     try samples.invalid("channel-profile", "channel-account-at-limit",
       channel.editingHome { $0[.unsigned(3)] = .unsigned(997_852_516_352) }, decodeChannel)
 
+    // Communities take Telegram's non-regular channel ID band, both ends inclusive.
+    let decodeCommunity: ([UInt8]) throws -> Void = { _ = try CommunityProfile(encoding: $0) }
+    var communityHosted = hosted
+    communityHosted[2].1.home?.account = 1_002_147_483_649
+    for (label, content) in communityHosted {
+      try samples.valid("community-profile", "community-\(label)",
+        await BasicIdentity<CommunityProfile>(content, using: backend).profile.encoding, decodeCommunity)
+    }
+    let community = try await BasicIdentity<CommunityProfile>(communityHosted[2].1, using: backend)
+      .profile.encoding
+    for (label, account) in [("first", 1_002_147_483_649), ("last", 2_999_999_999_999)] as [(String, UInt64)] {
+      try samples.valid("community-profile", "community-account-\(label)",
+        community.editingHome { $0[.unsigned(3)] = .unsigned(account) }, decodeCommunity)
+    }
+    for (label, account) in [("below-band", 1_002_147_483_648), ("above-band", 3_000_000_000_000),
+      ("regular-channel", 5)] as [(String, UInt64)]
+    {
+      try samples.invalid("community-profile", "community-account-\(label)",
+        community.editingHome { $0[.unsigned(3)] = .unsigned(account) }, decodeCommunity)
+    }
+    try samples.invalid("channel-profile", "channel-account-in-community-band",
+      channel.editingHome { $0[.unsigned(3)] = .unsigned(1_002_147_483_649) }, decodeChannel)
+
     let decodeSticker: ([UInt8]) throws -> Void = { _ = try StickerSetProfile(encoding: $0) }
     let sticker = try await BasicIdentity<StickerSetProfile>(
       .init(home: Fixture.home(account: 9), shortName: d("cats.one.example")), using: backend).profile.encoding

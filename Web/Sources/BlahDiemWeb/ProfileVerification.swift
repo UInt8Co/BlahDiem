@@ -162,6 +162,7 @@ import JavaScriptKit
     switch profile {
     case .user: kind = "user"
     case .channel: kind = "channel"
+    case .community: kind = "community"
     case .bot: kind = "bot"
     case .stickerSet: kind = "stickerSet"
     case .dc: kind = "dc"

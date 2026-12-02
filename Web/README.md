@@ -25,8 +25,8 @@ Bytes are arrays of integers from 0 to 255; the adapter also accepts `Uint8Array
 64-bit identifiers use decimal strings. Operation times use safe integer Unix seconds.
 Each asynchronous operation retains its own crypto backend.
 
-- `identityOperation` manages hosted `user`, `channel`, `bot` and `stickerSet`
-  identities. Specify `kind` and an operation: `create`, `enroll`, `inspect`, `renew`,
+- `identityOperation` manages hosted `user`, `channel`, `community`, `bot` and
+  `stickerSet` identities. Specify `kind` and an operation: `create`, `enroll`, `inspect`, `renew`,
   `account`, `home`, `domains`, `addDevice`, `removeDevice` or `prove`. Native profile rules validate
   names, account numbers, homes and devices. `profileLifetime` and `deviceLifetime`
   are positive integer seconds, defaulting to 180 days. Profile lifetime must not
@@ -79,7 +79,7 @@ itself as account 777000. DC creation uses `dcSetup`; changing its account or ho
   public key. The caller owns HTTPS fetching, transport selection, identity pinning and
   persistent version floors; this operation only requires the `verify` crypto callback.
 - `verifyProfile(encoding, now, crypto)` verifies a stored public `user`, `channel`,
-  `bot`, `stickerSet`, `dc` or `application` profile without domain binding or private keys; only
+  `community`, `bot`, `stickerSet`, `dc` or `application` profile without domain binding or private keys; only
   `crypto.verify` is required. Diem validates the record, every device certificate
   and the content signature at the profile's `notBefore`; BlahDiem validates its kind
   and its `com.blahim` fields. It replaces Diem's generic `verifyProfile`. Invalid signatures or structure reject with the native error

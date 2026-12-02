@@ -125,7 +125,7 @@ async function exerciseKinds({diem, check, base, alice}) {
   const transport = async() => ({status: 200, headers: {}, body: utf8(JSON.stringify(policy))});
   const fetched = await diem.hosting.policy('id.example', transport);
   check(fetched.domain === 'id.example' && fetched.names.maxClaimsPerIdentity === 3, 'Hosting policy through Blah\'s runtime');
-  for(const kind of ['bot', 'channel', 'stickerSet']) {
+  for(const kind of ['bot', 'channel', 'community', 'stickerSet']) {
     const created = await diem.identityOperation({...base, kind}, alice);
     const domains = kind === 'stickerSet' ? ['kind.id.example'] : [base.domain, 'kind.id.example'];
     const changed = await diem.identityOperation({...base, kind, operation: 'domains', profile: created.profile, domains}, alice);

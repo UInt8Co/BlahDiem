@@ -19,7 +19,8 @@ struct HostedProfile {
     home = profile.home
     domains = profile.domains
     switch profile {
-    case .user where kind == "user", .channel where kind == "channel", .bot where kind == "bot",
+    case .user where kind == "user", .channel where kind == "channel",
+      .community where kind == "community", .bot where kind == "bot",
       .stickerSet where kind == "stickerSet":
       break
     case .dc(let p) where kind == "user" || kind == "dc":
@@ -34,7 +35,7 @@ struct HostedProfile {
     self.kind = kind
     switch content {
     case .user(let c) where kind == "user", .channel(let c) where kind == "channel",
-      .bot(let c) where kind == "bot":
+      .community(let c) where kind == "community", .bot(let c) where kind == "bot":
       home = c.home
       domains = c.domains
     case .stickerSet(let c) where kind == "stickerSet":
@@ -55,6 +56,7 @@ struct HostedProfile {
       switch kind {
       case "user": return .user(HostedContent(home: home, domains: domains))
       case "channel": return .channel(HostedContent(home: home, domains: domains))
+      case "community": return .community(HostedContent(home: home, domains: domains))
       case "bot": return .bot(HostedContent(home: home, domains: domains))
       case "stickerSet":
         guard domains.count == 1 else { throw BlahError.invalidName }

@@ -1,9 +1,9 @@
 # BlahDiem
 
 BlahDiem carries Blah's profiles and proofs on [Diem](https://github.com/UInt8Co/diem)
-identities: user, bot, channel, sticker-set, DC and application profiles, the DC challenges that
-devices sign, Blah's rules for Diem's QR device linking, and the client cache namespace. Blah
-clients and DCs share it. It is Foundation-free and runs on any Diem `CryptoBackend`.
+identities: user, bot, channel, community, sticker-set, DC and application profiles, the DC
+challenges that devices sign, Blah's rules for Diem's QR device linking, and the client cache
+namespace. Blah clients and DCs share it. It is Foundation-free and runs on any Diem `CryptoBackend`.
 
 Diem owns the integer keys of its records; Blah's application ID is `com.blahim`. Blah
 profile types adopt Diem's profile protocols and sign their kind and fields as a map under

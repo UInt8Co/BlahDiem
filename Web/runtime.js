@@ -8,7 +8,7 @@ import {signingBackend} from './.build-embedded/checkouts/diem/Web/crypto-suppor
 import {blahLinkProtocol} from './device-link-protocol.js';
 
 const operations = new Set(['create', 'enroll', 'inspect', 'renew', 'account', 'home', 'domains', 'addDevice', 'removeDevice', 'prove']);
-const kinds = new Set(['user', 'channel', 'bot', 'stickerSet', 'dc']);
+const kinds = new Set(['user', 'channel', 'community', 'bot', 'stickerSet', 'dc']);
 const challengeKinds = new Set(['invocation', 'login', 'oauthConsent', 'accountLink', 'dcAdmin']);
 const optional = ['account', 'device', 'challenge', 'query', 'keyID', 'sessionID', 'expiresAt', 'challengeKind', 'approvedChallenge', 'domains', 'fields'];
 

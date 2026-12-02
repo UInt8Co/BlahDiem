@@ -36,8 +36,8 @@ Diem owns every integer key of its records. Blah's application ID is `com.blahim
 
 - **Profile content**: Diem's keys 0–9 (9 holds the domains) and `"com.blahim"`, a map
   of Blah's integer keys. Key 0 is the profile kind (1 user, 2 channel, 3 bot,
-  4 sticker set, 5 DC, 6 application). User, bot, channel and sticker-set maps hold the
-  ``Home`` or null at key 1. A DC map holds client endpoints at 2, BIDCOM endpoints at 3,
+  4 sticker set, 5 DC, 6 application, 7 community). User, bot, channel, community and
+  sticker-set maps hold the ``Home`` or null at key 1. A DC map holds client endpoints at 2, BIDCOM endpoints at 3,
   the transport key at 4 and the namespace generation at 5; an application map holds the
   name at 2, download URL 3, bot 4, OAuth 5, push 6 and versions 7. Each type's
   `cborKey…` constants name these keys inside the map.
@@ -107,8 +107,8 @@ pin the expected identity and retain monotonic generation/revision floors.
 
 A hosted identity names its ``Home``: the DC's identity ID, the epoch of the hosting
 and, once allocated, the account number. A later epoch is a new account. Every domain
-of a user, bot or channel profile is a public username candidate; a sticker set has
-exactly one, its short name. Verification and activation belong to the home DC.
+of a user, bot, channel or community profile is a public username candidate; a sticker
+set has exactly one, its short name. Verification and activation belong to the home DC.
 
 A ``DCProfile`` advertises client and BIDCOM endpoints, the RSA transport key and
 database namespace generation, and at least one discovery domain. It also represents a
@@ -149,8 +149,8 @@ let claim = try await identity.claiming(labels: ["alice"], at: host, solver: sol
 try await host.publish(claim, solver: solver)
 ```
 
-`identity.releasing(labels:at:)` works the same way. Users, bots
-and channels may have no domains; a DC must retain at least one discovery domain.
+`identity.releasing(labels:at:)` works the same way. Users, bots, channels and
+communities may have no domains; a DC must retain at least one discovery domain.
 A sticker set requires exactly one: replace its short name with `identity.updating`
 instead of appending another name or removing its last name. A full release through
 a formerly held name may not be repeatable after success; callers reconcile that

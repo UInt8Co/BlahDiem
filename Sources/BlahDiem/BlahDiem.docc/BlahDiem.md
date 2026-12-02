@@ -4,9 +4,10 @@ Blah profiles and proofs on Diem identities, shared by Blah clients and DCs.
 
 ## Overview
 
-Every Blah account, bot, channel, sticker set, DC and application is a Diem identity. Each Blah
-profile type is a Diem `DomainNamedProfile` whose fields sit under Blah's application ID,
-`com.blahim`, and its devices sign the DC's challenges as Blah proofs.
+Every Blah account, bot, channel, community, sticker set, DC and application is a Diem
+identity. Each Blah profile type is a Diem `DomainNamedProfile` whose fields sit under
+Blah's application ID, `com.blahim`, and its devices sign the DC's challenges as Blah
+proofs.
 
 ```swift
 var user = HostedContent(home: Home(dc: dc.id, epoch: 1, expiresAt: expiry), domains: domains)
@@ -30,6 +31,7 @@ let proof = try await identity.prove(loginChallenge)
 - ``UserProfile``
 - ``BotProfile``
 - ``ChannelProfile``
+- ``CommunityProfile``
 - ``StickerSetProfile``
 - ``DCProfile``
 - ``ApplicationProfile``
