@@ -69,8 +69,9 @@ Blah links devices with Diem's QR device linking; see
 [Linking a device](https://github.com/UInt8Co/diem/blob/main/Sources/Diem/Diem.docc/Diem.md#linking-a-device)
 for the records, the code's binding and the checks Diem makes. Blah adds its own rules:
 
-- The code travels in the QR URL's `blah` parameter. Cross-platform identities use
-  Ed25519 explicitly; the new device's key is a non-exportable P-256 key.
+- The code travels in the QR URL's `blah` parameter (Diem device-link v2: 32-byte secret,
+  with an ephemeral X-Wing post-quantum hybrid recipient key or P-256 fallback). Cross-platform
+  identities use Ed25519 explicitly; the new device's key is a non-exportable P-256 key.
 - The approving device saves and publishes the revision certifying the new device
   through its existing profile publisher before sending a response. The DC learns the
   revision through its normal profile fetch. Linking cannot allocate an account.
