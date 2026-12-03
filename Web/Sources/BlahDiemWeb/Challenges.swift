@@ -19,6 +19,8 @@ import JavaScriptKit
   public var appID: String? = nil
   public var appName: String? = nil
   public var appVersion: String? = nil
+  public var appIdentityID: [UInt8]? = nil
+  public var appDomain: String? = nil
   public var redirectURI: String? = nil
   public var scopes: [String]? = nil
   public var codeChallenge: String? = nil
@@ -30,7 +32,7 @@ import JavaScriptKit
   public var externalID: String? = nil
   public var previousExternalID: String? = nil
   public var label: String? = nil
-  public init(kind: String, dc: [UInt8] = [], dcDomain: String? = nil, domain: String? = nil, nonce: [UInt8] = [], expiresAt: String = "", operation: String? = nil, keyID: String? = nil, sessionID: String? = nil, identityID: [UInt8]? = nil, deviceID: [UInt8]? = nil, profileDigest: [UInt8]? = nil, appID: String? = nil, appName: String? = nil, appVersion: String? = nil, redirectURI: String? = nil, scopes: [String]? = nil, codeChallenge: String? = nil, state: String? = nil, oidcNonce: String? = nil, revision: String? = nil, document: [UInt8]? = nil, requestID: [UInt8]? = nil, externalID: String? = nil, previousExternalID: String? = nil, label: String? = nil) {
+  public init(kind: String, dc: [UInt8] = [], dcDomain: String? = nil, domain: String? = nil, nonce: [UInt8] = [], expiresAt: String = "", operation: String? = nil, keyID: String? = nil, sessionID: String? = nil, identityID: [UInt8]? = nil, deviceID: [UInt8]? = nil, profileDigest: [UInt8]? = nil, appID: String? = nil, appName: String? = nil, appVersion: String? = nil, appIdentityID: [UInt8]? = nil, appDomain: String? = nil, redirectURI: String? = nil, scopes: [String]? = nil, codeChallenge: String? = nil, state: String? = nil, oidcNonce: String? = nil, revision: String? = nil, document: [UInt8]? = nil, requestID: [UInt8]? = nil, externalID: String? = nil, previousExternalID: String? = nil, label: String? = nil) {
     self.kind = kind
     self.dc = dc
     self.dcDomain = dcDomain
@@ -46,6 +48,8 @@ import JavaScriptKit
     self.appID = appID
     self.appName = appName
     self.appVersion = appVersion
+    self.appIdentityID = appIdentityID
+    self.appDomain = appDomain
     self.redirectURI = redirectURI
     self.scopes = scopes
     self.codeChallenge = codeChallenge
@@ -81,7 +85,8 @@ import JavaScriptKit
       let c = try OAuthConsentChallenge(encoding: encoding)
       info.dc = c.dc.id.bytes; info.dcDomain = c.dc.domain.name; info.nonce = c.nonce
       info.expiresAt = String(c.expiresAt); info.appID = String(c.appID); info.appName = c.appName
-      info.appVersion = String(c.appVersion); info.redirectURI = c.redirectURI; info.scopes = c.scopes
+      info.appVersion = String(c.appVersion); info.appIdentityID = c.appIdentityID?.bytes
+      info.appDomain = c.appDomain?.name; info.redirectURI = c.redirectURI; info.scopes = c.scopes
       info.codeChallenge = c.codeChallenge; info.state = c.state; info.oidcNonce = c.oidcNonce
     case "accountLink":
       let c = try AccountLinkChallenge(encoding: encoding)
@@ -112,11 +117,16 @@ import JavaScriptKit
   }
 }
 
-func proveChallenge(_ input: IdentityRequest, identity: BasicIdentity<AnyBlahProfile>, home: Home) async throws -> [UInt8] {
+func proveChallenge(
+  _ input: IdentityRequest, identity: BasicIdentity<AnyBlahProfile>, home: Home,
+  connectedDC: Digest
+) async throws -> [UInt8] {
   let encoding = input.challenge ?? []
   let kind = input.challengeKind ?? ""
   let info = try inspectChallenge(kind: kind, encoding: encoding)
-  guard home.isActive(at: identity.backend.now), info.dc == home.dc.bytes,
+  let expectedDC = (kind == "invocation" && identity.profile.allowsRelayedInvocation)
+    ? connectedDC : home.dc
+  guard home.isActive(at: identity.backend.now), info.dc == expectedDC.bytes,
     info.dcDomain == nil || info.dcDomain == input.dcDomain,
     let expiresAt = input.expiresAt.flatMap(UInt64.init(exactly:)), info.expiresAt == String(expiresAt)
   else { throw BlahError.invalidChallenge }
@@ -130,8 +140,12 @@ func proveChallenge(_ input: IdentityRequest, identity: BasicIdentity<AnyBlahPro
   switch kind {
   case "invocation":
     guard info.domain == input.domain, let query = input.query else { throw BlahError.invalidChallenge }
-    return try await identity.prove(InvocationStatement(
-      challenge: InvocationChallenge(encoding: encoding), payload: query)).encoding
+    let statement = InvocationStatement(
+      challenge: try InvocationChallenge(encoding: encoding), payload: query)
+    if home.dc == connectedDC {
+      return try await identity.prove(statement).encoding
+    }
+    return try await identity.prove(statement, viaRelayDC: connectedDC).encoding
   case "login": return try await identity.prove(LoginChallenge(encoding: encoding)).encoding
   case "oauthConsent": return try await identity.prove(OAuthConsentChallenge(encoding: encoding)).encoding
   case "accountLink": return try await identity.prove(AccountLinkChallenge(encoding: encoding)).encoding

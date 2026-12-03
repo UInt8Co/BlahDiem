@@ -51,7 +51,8 @@ changing devices re-signs everything verbatim.
 
 Blah's own records — the challenges and statements, ``InvocationChallenge`` and
 ``ClientNamespace`` — are canonical CBOR maps with a fixed numeric tag at key 0 and
-version 1 at key 1, and expose their field numbers as `cborKey…` constants. Decoders
+record version at key 1 (version 1, or version 2 for ``OAuthConsentChallenge``), and
+expose their field numbers as `cborKey…` constants. Decoders
 validate required fields and keep unknown integer keys and application fields, so a
 statement re-encodes to the bytes it was decoded from. Tags 14–20 are retired and never
 reused; device-link records are Diem's.
@@ -125,16 +126,24 @@ keys and validation belong to each profile type.
 An ``ApplicationProfile`` describes client software that connects to any DC. It has
 no home. Its first domain names it to DCs and OAuth. It carries a display name and
 optionally a download URL, a bot (the bot's identity and its home DC's identity), OAuth
-client data (public-client flag, exact redirect URIs and `private_key_jwt` keys for
-`EdDSA` or `ES256`), push proxy endpoints (an HTTPS credentials URL, APNs topic and
-production and sandbox proxies, a Web Push proxy and VAPID public key) and enabled
-versions. The versions are strictly increasing boundaries. Each one starts a range that
-runs up to the next. The ranges alternate between enabled and disabled, starting
-enabled, so versions below the first boundary are disabled. An absent list enables every
-version and an empty list enables none; see
+client data (public-client flag, exact redirect URIs validated by
+``ApplicationProfile/isValidRedirectURI(_:)`` — `https://` with a host, loopback-only
+`http://127.0.0.1` / `http://[::1]`, or a reverse-DNS custom scheme containing `.` with a
+non-empty path, rejecting userinfo, fragments, backslashes, control characters and reserved
+OAuth query parameters — and `private_key_jwt` keys for `EdDSA` or `ES256`), push proxy
+endpoints (an HTTPS credentials URL, APNs topic and production and sandbox proxies, a Web
+Push proxy and VAPID public key) and enabled versions. The versions are strictly increasing
+boundaries. Each one starts a range that runs up to the next. The ranges alternate between
+enabled and disabled, starting enabled, so versions below the first boundary are disabled.
+An absent list enables every version and an empty list enables none; see
 ``ApplicationProfile/Content/isEnabled(version:)``. ``ApplicationWirePair`` derives
 the MTProto `api_id` and `api_hash` from the identity ID. Neither value is secret.
-Derived IDs start at `0x40000000`, above DC-local legacy IDs.
+Derived IDs start at `0x40000000`, above DC-local legacy IDs. Because `api_id` carries only
+30 bits of hash output (~2^15 birthday / ~2^30 preimage collision bound), verifiers must
+never treat `api_id` alone as an authenticating application identifier without pinning the
+full 256-bit identity ID. ``OAuthConsentChallenge`` (version 2) enforces the same strict
+redirect URI rules and binds every derived application (`api_id >= 0x40000000`) to its
+256-bit `appIdentityID` and primary `appDomain`.
 
 ## Profile hosting
 
@@ -162,7 +171,10 @@ A DC issues a ``BlahStatement`` — a login, invocation or approval challenge, a
 `Statement` of `com.blahim` — and a device signs it with `Identity.prove(_:)`, which
 returns a ``BlahProof``, Diem's `StatementProof`. Before signing, Blah's `prove` checks
 that the statement is live (it expires within 120 seconds, else
-``BlahError/challengeExpired``), from the identity's home and for this identity and
-device. An approval is
-signed only when it equals what the user reviewed. The DC verifies the ``BlahProof``
-against the identity's current profile.
+``BlahError/challengeExpired``), from the identity's home (else ``BlahError/wrongHome``)
+and for this identity and device. For cross-DC administration of a hosted channel or
+community through an administrator's home DC, callers explicitly opt in with
+`Identity.prove(_:viaRelayDC:)`, which verifies that the profile is a hosted channel or
+community and that the challenge was issued by either its home DC or the named relay DC.
+An approval is signed only when it equals what the user reviewed. The DC verifies the
+``BlahProof`` against the identity's current profile.

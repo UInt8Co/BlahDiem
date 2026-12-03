@@ -31,6 +31,18 @@ extension Identity where Profile: BlahProfile {
     return try BlahProof(record: await prove(statement.value, for: S.application))
   }
 
+  /// A proof of an invocation `statement` issued by `relayDC` (an administrator's home DC)
+  /// for a hosted channel or community whose own home is a different DC.
+  ///
+  /// Throws ``BlahError/wrongHome`` for non-channel/community profiles, unhosted profiles,
+  /// or any challenge whose `dc` is neither the identity's home DC nor `relayDC`.
+  public func prove(_ statement: InvocationStatement, viaRelayDC relayDC: Digest) async throws
+    -> BlahProof<InvocationStatement>
+  {
+    try statement.validate(for: self, relayDC: relayDC)
+    return try BlahProof(record: await prove(statement.value, for: InvocationStatement.application))
+  }
+
   /// Signing-time check shared by DC challenges: the challenge expires within the
   /// signing window.
   func requireLive(until expiresAt: UInt64) throws(BlahError) {

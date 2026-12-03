@@ -4,6 +4,10 @@ public protocol BlahProfile: DomainNamedProfile {
   /// The account hosting that proofs and client namespaces rely on. A DC is a special
   /// user permanently hosted by itself; its hosting expires with the profile.
   var home: Home? { get }
+  /// Whether this profile kind may sign an ``InvocationStatement`` issued by a relay DC
+  /// (an administrator's home DC) rather than its own home DC. Only channels and
+  /// communities support cross-DC relayed administration.
+  var allowsRelayedInvocation: Bool { get }
 }
 
 extension BlahProfile {
@@ -11,6 +15,7 @@ extension BlahProfile {
   public static var application: ApplicationID { .blah }
   /// Blah's field: publishing Blah content replaces it and keeps other applications'.
   public static var applications: Set<ApplicationID> { [.blah] }
+  public var allowsRelayedInvocation: Bool { false }
 }
 
 /// The DC hosting an account, and the account it allocated there.
@@ -145,6 +150,7 @@ public struct ChannelProfile: BlahProfile {
   }
 
   public var home: Home? { content.home }
+  public var allowsRelayedInvocation: Bool { true }
   /// The first domain.
   public var username: DomainName? { content.username }
 }
@@ -175,6 +181,7 @@ public struct CommunityProfile: BlahProfile {
   }
 
   public var home: Home? { content.home }
+  public var allowsRelayedInvocation: Bool { true }
   /// The first domain.
   public var username: DomainName? { content.username }
 }
@@ -340,6 +347,13 @@ public enum AnyBlahProfile: BlahProfile {
     case .stickerSet(let p): p.home
     case .dc(let p): p.home
     case .application(let p): p.home
+    }
+  }
+
+  public var allowsRelayedInvocation: Bool {
+    switch self {
+    case .channel, .community: true
+    case .user, .bot, .stickerSet, .dc, .application: false
     }
   }
 }

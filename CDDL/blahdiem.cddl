@@ -29,8 +29,8 @@ blah-record =
   client-namespace /
   blah-device-link-grant
 
-; Blah record tags at key 0; key 1 is version 1. Tags 14–20 are retired and never
-; reused. Sources/BlahDiem/BlahDiemWire.swift.
+; Blah record tags at key 0; key 1 is the record version (1, or 2 for OAuth consent).
+; Tags 14–20 are retired and never reused. Sources/BlahDiem/BlahDiemWire.swift.
 blah-tag-login = 3
 blah-tag-invocation-challenge = 4
 blah-tag-invocation-statement = 5
@@ -231,15 +231,19 @@ web-push-proxy = {
 ; ASCII 0x21–0x7E.
 printable-ascii = tstr .regexp "[!-~]+"
 
-; An absolute "https://" URL with a host and no fragment: printable ASCII except "#"
-; and "\", at most 2,048 bytes.
+; An absolute "https://" URL with a host, no userinfo and no fragment: printable ASCII
+; except "#" and "\", at most 2,048 bytes.
 https-url = https-url-syntax .and url-length
-https-url-syntax = tstr .regexp "https://[!-\"$-.0->@-\\[\\]-~][!-\"$-\\[\\]-~]*"
+https-url-syntax = tstr .regexp "https://([A-Za-z0-9\\-]+(\\.[A-Za-z0-9\\-]+)*\\.?|\\[[0-9A-Fa-f:]+\\])(:[1-9][0-9]{0,4})?(/[!-\"$-\\[\\]-~]*)?(\\?[!-\"$-\\[\\]-~]*)?"
 
-; An absolute URI with a scheme and no fragment, of printable ASCII except "#" and "\".
-; Native apps may use private-use schemes (RFC 8252). At most 2,048 bytes.
-redirect-uri = redirect-uri-syntax .and url-length
-redirect-uri-syntax = tstr .regexp "[A-Za-z][A-Za-z0-9+.\\-]*:[!-\"$-\\[\\]-~]+"
+; A safe OAuth redirect URI of printable ASCII except "#" and "\", at most 2,048 bytes,
+; with no userinfo, no fragment, and no reserved OAuth query parameters (code, state, iss,
+; error): "https://" with a host, loopback-only "http://127.0.0.1" / "http://[::1]", or a
+; reverse-DNS custom scheme containing "." with a non-empty path (RFC 8252).
+redirect-uri = (https-redirect-uri / loopback-redirect-uri / private-redirect-uri) .and url-length
+https-redirect-uri = tstr .regexp "[Hh][Tt][Tt][Pp][Ss]://([A-Za-z0-9\\-]+(\\.[A-Za-z0-9\\-]+)*\\.?|\\[[0-9A-Fa-f:]+\\])(:[1-9][0-9]{0,4})?(/[!-\"$-\\[\\]-~]*)?(\\?[!-\"$-\\[\\]-~]*)?"
+loopback-redirect-uri = tstr .regexp "[Hh][Tt][Tt][Pp]://(127\\.0\\.0\\.1|\\[::1\\])(:[1-9][0-9]{0,4})?(/[!-\"$-\\[\\]-~]*)?(\\?[!-\"$-\\[\\]-~]*)?"
+private-redirect-uri = tstr .regexp "[A-Za-z][A-Za-z0-9+\\-]*(\\.[A-Za-z0-9+\\-]+)+:(//[!-\"$-.0->A-\\[\\]-~]*/[!-\"$-\\[\\]-~]*|[!-\"$-.0->@-\\[\\]-~][!-\"$-\\[\\]-~]*|/([!-\"$-.0-\\[\\]-~][!-\"$-\\[\\]-~]*)?)"
 
 url-length = tstr .size (1..2048)
 
@@ -259,7 +263,9 @@ blah-proof-of<statement> = signed-message-of<{
 }>
 
 ; Before signing, a device checks that the statement expires within 120 seconds and is
-; for this identity, from its home DC.
+; for this identity, from its home DC. An invocation statement for a hosted channel or
+; community may alternatively be signed for an explicitly specified relay DC (an
+; administrator's home DC) via `Identity.prove(_:viaRelayDC:)`.
 blah-statement =
   login-challenge /
   invocation-statement /
@@ -315,23 +321,32 @@ invocation-statement = {
 }
 
 ; A consent to one OAuth authorization-code request, signed only when it equals what
-; the user reviewed. Sources/BlahDiem/OAuthConsentChallenge.swift.
+; the user reviewed. Version 2 binds Diem applications to their 256-bit identity ID and
+; primary discovery domain (keys 14 and 15). Sources/BlahDiem/OAuthConsentChallenge.swift.
 oauth-consent-challenge = {
   0: blah-tag-oauth-consent,
-  1: 1,
+  1: 2,
   dc-address<2, 3>,
   4: nonce,
   5: unix-time,                    ; expiresAt
-  6: 1..2147483647,                ; MTProto api_id of the app
+  oauth-consent-app,
   7: tstr .size (1..256),          ; app name
   8: 0..9223372036854775807,       ; app version
-  9: tstr .size (1..2048),         ; redirect URI
+  9: redirect-uri,                 ; strict OAuth redirect URI
   10: [1*16 tstr .size (1..64)],   ; scopes: distinct, in ascending byte order
   11: tstr .regexp "[A-Za-z0-9_\\-]{43}",  ; PKCE code challenge, base64url
   12: tstr .size (0..1024),        ; state
   13: tstr .size (0..1024),        ; OIDC nonce
-  blah-unknown<13>,
+  blah-unknown<15>,
 }
+
+oauth-consent-app = (
+  ; A DC-local legacy application: api_id below 0x40000000, no Diem identity.
+  6: 1..1073741823, 14: null, 15: null //
+  ; A Diem application: derived api_id (at least 0x40000000), bound to its 256-bit
+  ; identity ID (matching ApplicationWirePair) and primary discovery domain.
+  6: 1073741824..2147483647, 14: digest, 15: domain-name
+)
 
 ; A device's approval of one read or change of an external-account link, signed only
 ; when it equals the request the user reviewed. Absent optional values encode as empty

@@ -145,7 +145,7 @@ import Testing
     let app = try await BasicIdentity<ApplicationProfile>(full, using: backend).profile.encoding
     try samples.valid("application-profile", "app-full", app, decodeApp)
     try samples.valid("application-profile", "app-minimal", await BasicIdentity<ApplicationProfile>(
-      .init(domains: [d("min.example")], name: "M", oauth: .init(publicClient: true, redirectURIs: ["x:y"]),
+      .init(domains: [d("min.example")], name: "M", oauth: .init(publicClient: true, redirectURIs: ["com.example.min:/cb"]),
         push: .init(credentialsURL: "https://p.example"), versions: []), using: backend).profile.encoding, decodeApp)
     func nested(_ key: UInt64, _ edit: @escaping (inout [CBOR: CBOR]) throws -> Void) throws -> [UInt8] {
       try app.editingBlah { blah in
@@ -163,6 +163,12 @@ import Testing
       nested(5) { $0[.unsigned(1)] = .array([]) }, decodeApp)
     try samples.invalid("application-profile", "app-redirect-without-scheme",
       nested(5) { $0[.unsigned(1)] = .array([.text("no-scheme")]) }, decodeApp)
+    try samples.invalid("application-profile", "app-redirect-javascript",
+      nested(5) { $0[.unsigned(1)] = .array([.text("javascript:alert(1)")]) }, decodeApp)
+    try samples.invalid("application-profile", "app-redirect-plaintext-http",
+      nested(5) { $0[.unsigned(1)] = .array([.text("http://app.example/cb")]) }, decodeApp)
+    try samples.invalid("application-profile", "app-redirect-userinfo",
+      nested(5) { $0[.unsigned(1)] = .array([.text("https://user@app.example/cb")]) }, decodeApp)
     try samples.invalid("application-profile", "app-eddsa-key-65-bytes", nested(5) { oauth in
       var keys = try oauth[.unsigned(2)]!.arrayValue()
       var key = try keys[0].mapValue()
@@ -230,6 +236,22 @@ import Testing
       scopes: ["openid", "profile"], codeChallenge: String(repeating: "a", count: 43), state: "",
       oidcNonce: "n")
     try await statement("oauth-consent-challenge", "consent", consent)
+    let appProfile = try ApplicationProfile(encoding: app)
+    let diemConsent = try OAuthConsentChallenge(dc: Fixture.dc, nonce: Fixture.nonce, expiresAt: soon,
+      application: appProfile, appVersion: 2, redirectURI: "https://app.example/callback",
+      scopes: ["openid", "profile"], codeChallenge: String(repeating: "a", count: 43), state: "",
+      oidcNonce: "n")
+    try await statement("oauth-consent-challenge", "consent-diem-app", diemConsent)
+    try rejected(OAuthConsentChallenge.self, "oauth-consent-challenge", "consent-v1", consent) {
+      $0[.unsigned(1)] = .unsigned(1)
+    }
+    try rejected(OAuthConsentChallenge.self, "oauth-consent-challenge", "consent-derived-without-identity", diemConsent) {
+      $0[.unsigned(14)] = .null
+      $0[.unsigned(15)] = .null
+    }
+    try rejected(OAuthConsentChallenge.self, "oauth-consent-challenge", "consent-javascript-redirect", consent) {
+      $0[.unsigned(9)] = .text("javascript:alert(1)")
+    }
     try rejected(OAuthConsentChallenge.self, "oauth-consent-challenge", "consent-pkce-42", consent) {
       $0[.unsigned(11)] = .text(String(repeating: "a", count: 42))
     }

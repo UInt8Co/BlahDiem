@@ -108,13 +108,33 @@ public struct InvocationStatement: BlahStatement {
   }
 
   /// Whether this statement authorizes exactly `payload`.
-  public func matches(_ payload: [UInt8]) -> Bool { payloadDigest == SHA2.sha512(payload) }
+  public func matches(_ payload: [UInt8]) -> Bool {
+    constantTimeEqual(payloadDigest.span, SHA2.sha512(payload).span)
+  }
 
-  /// Requires a live challenge for a domain that serves this identity's profile.
+  /// Requires a live challenge from this identity's home DC for a domain that serves its
+  /// profile.
   public func validate<I: Identity>(for identity: I) throws(BlahError)
     where I.Profile: BlahProfile
   {
     try identity.requireLive(until: challenge.expiresAt)
+    try identity.requireHome(challenge.dc)
+    guard identity.profile.serves(challenge.domain) else { throw .invalidChallenge }
+  }
+
+  /// Requires a live challenge for a domain that serves this identity's profile, issued by
+  /// either its home DC or—for a hosted channel or community—the explicitly expected
+  /// `relayDC`.
+  public func validate<I: Identity>(for identity: I, relayDC: Digest) throws(BlahError)
+    where I.Profile: BlahProfile
+  {
+    try identity.requireLive(until: challenge.expiresAt)
+    guard let home = identity.profile.home else { throw .wrongHome }
+    if home.dc != challenge.dc {
+      guard identity.profile.allowsRelayedInvocation, challenge.dc == relayDC else {
+        throw .wrongHome
+      }
+    }
     guard identity.profile.serves(challenge.domain) else { throw .invalidChallenge }
   }
 }

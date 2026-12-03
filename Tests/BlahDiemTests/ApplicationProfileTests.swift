@@ -63,14 +63,25 @@ import Testing
     with { $0.name = "" }
     with { $0.name = String(repeating: "x", count: 257) }
     for url in ["http://app.example/", "https://", "https:///path", "https://a.example/#x",
-      "https://a .example/", "ftp://a.example/", "https://a.example/\\"] {
+      "https://a .example/", "ftp://a.example/", "https://a.example/\\", "https://user@a.example/",
+      "https://a.example:0/", "https://a.example:70000/"] {
       with { $0.downloadURL = url }
       with { $0.push?.credentialsURL = url }
       with { $0.push?.apns?.productionURL = url }
       with { $0.push?.apns?.sandboxURL = url }
       with { $0.push?.webPush?.proxyURL = url }
     }
-    for uri in ["", "/relative", "1app:/x", "https://a.example/#frag", "app: x", "noscheme"] {
+    for uri in [
+      "", "/relative", "1app:/x", "https://a.example/#frag", "app: x", "noscheme",
+      "javascript:alert(1)", "JAVASCRIPT:alert(1)", "data:text/html,<script>", "vbscript:msgbox(1)",
+      "file:///etc/passwd", "http://app.example/cb", "http://localhost/cb", "http://127.0.0.2/cb",
+      "http://user@127.0.0.1/cb", "https://user:pass@app.example/cb", "https://user@app.example/cb",
+      "https://app.example/cb?code=1", "https://app.example/cb?%63ode=1",
+      "https://app.example/cb?state=1", "https://app.example/cb?iss=1",
+      "https://app.example/cb?error=1", "x:y", "com.example.app://onlyhost",
+      "com.example.app://user@host/cb", "com.example.app:", "com.example.app:?a=1",
+      ".com.example:/cb", "com.example.:/cb", "com..example:/cb",
+    ] {
       with { $0.oauth?.redirectURIs = [uri] }
     }
     with { $0.oauth?.redirectURIs = [] }
@@ -158,11 +169,25 @@ import Testing
       (Fixture.dcID.bytes, 1_644_300_822, "225a712e43a8be5a3b0ac15c68dab47e"),
     ]
     for (bytes, apiID, apiHash) in vectors {
-      let pair = ApplicationWirePair(application: try Digest(bytes: bytes))
-      #expect(pair.apiID == apiID && pair.apiHash == apiHash)
+      let id = try Digest(bytes: bytes)
+      let pair = ApplicationWirePair(application: id)
+      #expect(pair.applicationID == id && pair.apiID == apiID && pair.apiHash == apiHash)
       #expect(pair.apiID >= ApplicationWirePair.firstAPIID)
+      #expect(pair.matches(apiID: apiID, apiHash: apiHash))
+      #expect(!pair.matches(apiID: apiID, apiHash: String(repeating: "0", count: 32)))
+      #expect(!pair.matches(apiID: apiID - 1, apiHash: apiHash))
     }
     let identity = try await BasicIdentity<ApplicationProfile>(Self.full, using: backend)
     #expect(identity.profile.wirePair == ApplicationWirePair(application: identity.id))
+
+    // Valid strict redirect URI forms.
+    for valid in [
+      "https://app.example/callback", "https://app.example:8443/cb?mode=web",
+      "https://[2001:db8::1]:8443/cb", "http://127.0.0.1/cb", "http://127.0.0.1:8080/cb?x=1",
+      "http://[::1]/cb", "http://[::1]:8080/cb", "com.example.app:/oauth",
+      "com.example.app://callback/done", "com.example.app:oauth",
+    ] {
+      #expect(ApplicationProfile.isValidRedirectURI(valid), "expected valid: \(valid)")
+    }
   }
 }

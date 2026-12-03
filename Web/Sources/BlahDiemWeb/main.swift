@@ -99,14 +99,14 @@ import JavaScriptEventLoop
 JavaScriptEventLoop.installGlobalExecutor()
 @JS public func identityOperation(input: IdentityRequest, crypto: JSObject) async throws(JSException) -> IdentityResult {
     do {
-      guard input.now.isFinite, input.now >= 0, input.now <= 9007199254740991,
+      guard let now = seconds(input.now),
         let generation = UInt64(input.generation), generation > 0,
         let profileLifetime = UInt64(exactly: input.profileLifetime), profileLifetime > 0,
         let deviceLifetime = UInt64(exactly: input.deviceLifetime), deviceLifetime >= profileLifetime,
-        deviceLifetime <= 9007199254740991 - UInt64(input.now) else {
+        deviceLifetime <= 9_007_199_254_740_991 - now else {
         throw BlahError.invalidProfile
       }
-      let backend = BrowserBackend(now: UInt64(input.now), crypto: crypto)
+      let backend = BrowserBackend(now: now, crypto: crypto)
       let deviceKey = try await DevicePrivateKey(backend.makePrivateKey(.p256, for: .device))
       let identityKey = input.operation != "prove" && !bytes(crypto.publicKey!("identity")).isEmpty
         ? try await IdentityPrivateKey(backend.makePrivateKey(.ed25519, for: .identity)) : nil
@@ -177,8 +177,10 @@ JavaScriptEventLoop.installGlobalExecutor()
       case "addDevice":
         try await identity.add(DevicePublicKey(PublicKey(encoding: input.device ?? [])))
       case "prove":
-        guard atHome else { throw BlahError.wrongHome }
-        proof = try await proveChallenge(input, identity: identity, home: home)
+        let relayedInvocation =
+          input.challengeKind == "invocation" && identity.profile.allowsRelayedInvocation
+        guard atHome || relayedInvocation else { throw BlahError.wrongHome }
+        proof = try await proveChallenge(input, identity: identity, home: home, connectedDC: dc)
       case "create", "inspect": break
       default: throw BlahError.invalidProfile
       }

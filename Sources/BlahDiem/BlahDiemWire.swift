@@ -32,20 +32,20 @@ enum ProfileKind: UInt64 {
 
 /// Decoding helpers that map Diem encoding errors to one Blah error.
 extension CBOR {
-  /// The version 1 Blah record with `tag` in canonical `bytes`.
-  static func record(_ bytes: [UInt8], tag: BlahTag, requiredKeys: Range<UInt64>, error: BlahError)
-    throws(BlahError) -> CBOR.Record
-  {
+  /// The Blah record of `version` with `tag` in canonical `bytes`.
+  static func record(
+    _ bytes: [UInt8], tag: BlahTag, version: UInt64 = 1, requiredKeys: Range<UInt64>, error: BlahError
+  ) throws(BlahError) -> CBOR.Record {
     guard let value = try? CBOR(decoding: bytes) else { throw error }
-    return try value.record(tag: tag, requiredKeys: requiredKeys, error: error)
+    return try value.record(tag: tag, version: version, requiredKeys: requiredKeys, error: error)
   }
 
-  /// This value as the version 1 Blah record with `tag`.
-  func record(tag: BlahTag, requiredKeys: Range<UInt64>, error: BlahError)
+  /// This value as the Blah record of `version` with `tag`.
+  func record(tag: BlahTag, version: UInt64 = 1, requiredKeys: Range<UInt64>, error: BlahError)
     throws(BlahError) -> CBOR.Record
   {
     try field(error) { value throws(DiemError) in
-      try value.recordValue(tag: .unsigned(tag.rawValue), version: 1, requiredKeys: requiredKeys)
+      try value.recordValue(tag: .unsigned(tag.rawValue), version: version, requiredKeys: requiredKeys)
     }
   }
 
@@ -80,4 +80,14 @@ extension CBOR {
   func array(_ error: BlahError, count: Int? = nil) throws(BlahError) -> [CBOR] {
     try field(error) { value throws(DiemError) in try value.arrayValue(count: count) }
   }
+}
+
+/// Compares two byte spans in constant time with respect to their contents.
+func constantTimeEqual(_ lhs: Span<UInt8>, _ rhs: Span<UInt8>) -> Bool {
+  guard lhs.count == rhs.count else { return false }
+  var difference: UInt8 = 0
+  for index in lhs.indices {
+    difference |= lhs[index] ^ rhs[index]
+  }
+  return difference == 0
 }
