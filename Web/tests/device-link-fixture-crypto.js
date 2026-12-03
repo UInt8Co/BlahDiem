@@ -22,7 +22,7 @@ export async function installFixtureCrypto(vector) {
   };
   const getRandomValues = Crypto.prototype.getRandomValues;
   Crypto.prototype.getRandomValues = function(array) {
-    if(array.byteLength === 16) { array.set(Array.from({length: 16}, (_, i) => i)); return array; }
+    if(array.byteLength === 32) { array.set(Array.from({length: 32}, (_, i) => i)); return array; }
     return getRandomValues.call(this, array);
   };
   return () => {

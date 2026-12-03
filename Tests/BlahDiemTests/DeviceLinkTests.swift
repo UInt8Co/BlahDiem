@@ -8,7 +8,7 @@ import Testing
 @Suite struct DeviceLinkTests {
   let backend = TestBackend()
   let domain = try! DomainName("link.example")
-  let secret = [UInt8](0..<16)
+  let secret = [UInt8](0..<32)
   let seed = try! IdentitySeed(entropy: Array(repeating: 8, count: 32))
 
   func identity(home: Home? = Fixture.home(account: 42), user: Bool = true)
@@ -21,7 +21,7 @@ import Testing
   }
 
   func request() async throws -> (DeviceLinkRequest, EncryptionPrivateKey, DeviceLinkCode) {
-    let recipient = try await backend.makeEncryptionKey(.p256)
+    let recipient = try await DeviceLinkRequest.makeRecipientKey(using: backend)
     let request = try await DeviceLinkRequest(
       device: DevicePrivateKey.generate(.ed25519, using: backend).publicKey,
       recipient: recipient.publicKey, label: "Desktop", verifies: [.ed25519])
@@ -32,7 +32,7 @@ import Testing
   func plaintext(_ profile: AnyBlahProfile, seed: SealedIdentitySeed? = nil, blah: CBOR? = nil)
     -> [UInt8]
   {
-    var fields: [UInt64: CBOR] = [0: .text("Diem/device-link-grant"), 1: .unsigned(1),
+    var fields: [UInt64: CBOR] = [0: .text("Diem/device-link-grant"), 1: .unsigned(2),
       2: .bytes(profile.encoding), 3: .text(domain.name)]
     if let seed { fields[4] = .bytes(seed.encoding) }
     return CBOR.record(fields, applications: blah.map { [.blah: $0] } ?? [:]).encoded

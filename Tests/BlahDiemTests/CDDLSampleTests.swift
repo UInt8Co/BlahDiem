@@ -332,7 +332,7 @@ import Testing
       .user(HostedContent(home: Fixture.home(account: 42), domains: [d("link.example")])),
       identityKey: seed.identityKey(.ed25519, using: backend),
       deviceKey: .generate(.ed25519, using: backend), using: backend)
-    let recipient = try await backend.makeEncryptionKey(.p256)
+    let recipient = try await DeviceLinkRequest.makeRecipientKey(using: backend)
     let sealed = try await seed.sealed(to: recipient.publicKey, identity: linked.profile.identityKey,
       using: backend)
     let now = backend.now

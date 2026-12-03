@@ -59,7 +59,7 @@ await copyFile(`${web}diem.d.ts`, `${output}diem.d.ts`);
 await writeFile(`${output}diem-web.d.ts`, await readFile(`${diem}/Web/diem.d.ts`)); // The checkout is read-only.
 await copyFile(`${root}LICENSE`, `${output}LICENSE`);
 const swiftResources = JSON.parse(run(swift, ['-print-target-info'], {encoding: 'utf8'})).paths.runtimeResourcePath;
-const notices = await Promise.all([resolve(swiftResources, '../../share/swift/LICENSE.txt'), `${scratch}/checkouts/JavaScriptKit/LICENSE`, `${web}node_modules/@bjorn3/browser_wasi_shim/LICENSE-MIT`, `${web}node_modules/@hpke/core/LICENSE`, `${web}node_modules/@hpke/core/../common/LICENSE`, `${web}node_modules/@noble/curves/LICENSE`, `${web}node_modules/@noble/curves/../hashes/LICENSE`, `${diem}/LICENSE`].map(path => readFile(path, 'utf8')));
+const notices = await Promise.all([resolve(swiftResources, '../../share/swift/LICENSE.txt'), `${scratch}/checkouts/JavaScriptKit/LICENSE`, `${web}node_modules/@bjorn3/browser_wasi_shim/LICENSE-MIT`, `${web}node_modules/@hpke/core/LICENSE`, `${web}node_modules/@hpke/core/../common/LICENSE`, `${web}node_modules/@noble/curves/LICENSE`, `${web}node_modules/@noble/curves/../hashes/LICENSE`, `${web}node_modules/@noble/post-quantum/LICENSE`, `${diem}/LICENSE`].map(path => readFile(path, 'utf8')));
 await writeFile(`${output}THIRD_PARTY_LICENSES`, notices.map(text => text.trimEnd()).join('\n\n---\n\n') + '\n');
 await copyFile(`${web}README.md`, `${output}README.md`);
 await writeFile(`${output}package.json`, JSON.stringify({name: '@blahim/diem-web', version: process.env.GITHUB_REF_NAME?.match(/^web-v(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)$/)?.[1] || '0.0.0-dev', type: 'module',

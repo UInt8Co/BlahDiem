@@ -81,13 +81,3 @@ extension CBOR {
     try field(error) { value throws(DiemError) in try value.arrayValue(count: count) }
   }
 }
-
-/// Compares two byte spans in constant time with respect to their contents.
-func constantTimeEqual(_ lhs: Span<UInt8>, _ rhs: Span<UInt8>) -> Bool {
-  guard lhs.count == rhs.count else { return false }
-  var difference: UInt8 = 0
-  for index in lhs.indices {
-    difference |= lhs[index] ^ rhs[index]
-  }
-  return difference == 0
-}
