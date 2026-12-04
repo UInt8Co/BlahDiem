@@ -2,7 +2,7 @@ import challenge from './challenge.js';
 import {encode, decode} from './cbor.js';
 import {createDiem} from '../dist/diem.js';
 import {exerciseProfiles} from './profiles.js';
-import {backend as makeBackend, signers} from './signers.js';
+import {backend as makeBackend, signers, normalizeP256} from './signers.js';
 import {exerciseLinkCustody} from './link-custody.js';
 
 // Blah's operations in its runtime. Diem's web tests cover seeds, custody, hosting and
@@ -97,7 +97,8 @@ export async function run({engine, realm}) {
   const fields = decode(signed[0]);
   fields[4] = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(nativeKey)));
   const message = new Uint8Array(encode(fields));
-  const signature = new Uint8Array(await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-256'}, p256.privateKey, message));
+  // Like a Secure Enclave key, WebCrypto may return either S; Diem accepts only low S.
+  const signature = normalizeP256(await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-256'}, p256.privateKey, message));
   envelope[4] = new Uint8Array(encode({0: message, 1: signature}));
   const inspected = await perform('inspect', {}, encode(envelope));
   check(inspected.devices.length === 2, 'Secure Enclave profile verification');

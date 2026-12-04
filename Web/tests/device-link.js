@@ -1,7 +1,7 @@
 import {createDiem} from '../dist/diem.js';
 import {decode} from './cbor.js';
 import {installFixtureCrypto} from './device-link-fixture-crypto.js';
-import {verify} from './signers.js';
+import {verify, normalizeP256} from './signers.js';
 
 const check = (condition, message) => { if(!condition) throw new Error(message); };
 const equal = (actual, expected, message) => check(JSON.stringify(Array.from(actual)) === JSON.stringify(Array.from(expected)), message);
@@ -52,7 +52,7 @@ export async function run() {
         } else check(opened.metadata === undefined, 'Device-only grant has no metadata');
         check(opened.device.privateKey.extractable === false, 'No extractable device secret returned');
         equal(opened.device.publicKey, decode(decode(vector.request)[2])[4], 'Returned P-256 device matches request');
-        const signature = new Uint8Array(await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-256'}, opened.device.privateKey, bytes([1, 2, 3])));
+        const signature = normalizeP256(await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-256'}, opened.device.privateKey, bytes([1, 2, 3])));
         check(signature.length === 64 && await verify(opened.device.publicKey, [1, 2, 3], signature), 'Native/browser P-256 signer agrees');
         for(const format of ['raw', 'pkcs8', 'jwk']) await rejects(() => crypto.subtle.exportKey(format, opened.device.privateKey), 'Device cannot export');
       } finally { begun.session.destroy?.(); }

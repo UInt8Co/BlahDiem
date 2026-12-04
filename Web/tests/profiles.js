@@ -147,7 +147,7 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
     const profileDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', decode(decode(created.profile)[4])[0]));
     const challenges = [
       ['login', {0: 3, 1: 1, 2: 1, 3: nonce, 4: expires, 5: fromHex(created.id), 6: fromHex(created.devices[0].id), 7: profileDigest, 8: base.dcDomain, 9: dc, 10: keyID, 11: sessionID}],
-      ['oauthConsent', {0: 6, 1: 1, 2: base.dcDomain, 3: dc, 4: nonce, 5: expires, 6: 42, 7: 'Example app', 8: 9007199254740993n, 9: 'https://app.example.org/callback', 10: ['openid', 'profile'], 11: 'a'.repeat(43), 12: 'state', 13: 'oidc-nonce'}],
+      ['oauthConsent', {0: 6, 1: 2, 2: base.dcDomain, 3: dc, 4: nonce, 5: expires, 6: 42, 7: 'Example app', 8: 9007199254740993n, 9: 'https://app.example.org/callback', 10: ['openid', 'profile'], 11: 'a'.repeat(43), 12: 'state', 13: 'oidc-nonce', 14: null, 15: null}],
       ['accountLink', {0: 8, 1: 1, 2: base.dcDomain, 3: dc, 4: nonce, 5: expires, 6: 3, 7: 1, 8: fromHex(created.id), 9: nonce, 10: '9007199254740993', 11: '123', 12: 'External account'}],
       ['dcAdmin', {0: 9, 1: 1, 2: base.dcDomain, 3: dc, 4: nonce, 5: expires, 6: 2, 7: 9007199254740993n, 8: bytes([123, 125])}]
     ];
@@ -186,7 +186,7 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
     });
     const key32 = new Uint8Array(32).fill(5), key65 = new Uint8Array(65).fill(6); key65[0] = 4;
     const full = {2: 'Example App', 3: 'https://app.example.org/download', 4: {0: new Uint8Array(32).fill(1), 1: dc},
-      5: {0: false, 1: ['https://app.example.org/cb', 'example-app://cb'],
+      5: {0: false, 1: ['https://app.example.org/cb', 'org.example.app:/cb'],
         2: [{0: 'ed', 1: 1, 2: key32}, {0: 'es', 1: 2, 2: key65}]},
       6: {0: 'https://push.example.org/credentials', 1: {0: 'org.example.app', 1: 'https://push.example.org/apns',
         2: 'https://push.example.org/apns-sandbox'}, 2: {0: 'https://push.example.org/web', 1: key65}},
