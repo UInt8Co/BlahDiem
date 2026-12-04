@@ -111,7 +111,14 @@ For `prove`, set `challengeKind`, the received `challenge`, its expected
 checked or the user approved. Invocation and login proofs also require the
 current `keyID` and `sessionID`; invocation proofs bind the exact `query` bytes.
 The library checks the home, expiry, identity/device binding and native statement
-rules before signing. Proofs need only the device signer; identity keys certify
+rules before signing. A channel or community proves an invocation from its home DC or,
+relayed, from the connected `dc` (an administrator's home). For a relayed invocation, pass
+the caller's own user profile as `actorProfile` (bytes): the library verifies it, requires
+it to be valid now with a live home at `dc` (else `invalidProfile` or `wrongHome`) and
+signs a version-2 statement binding its identity ID and home epoch as the acting user.
+Without it a relayed proof is version 1, which Blah DCs refuse for relayed calls. At
+the identity's home `actorProfile` is ignored and version 1 is signed; with any other
+operation or challenge kind it is refused (`invalidChallenge`). Proofs need only the device signer; identity keys certify
 and manage devices. Invalid requests reject without replacing another call's signer.
 
 ## Recovery

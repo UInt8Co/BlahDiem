@@ -30,8 +30,11 @@ import JavaScriptEventLoop
   public let approvedChallenge: [UInt8]?
   public let domains: [String]?
   public let fields: [UInt8]?
+  /// The caller's own user profile, for a relayed invocation proof: its identity and home
+  /// epoch are signed as the acting user (statement version 2).
+  public let actorProfile: [UInt8]?
 
-  public init(operation: String, domain: String, profile: [UInt8], now: Double, dc: [UInt8], dcDomain: String, generation: String, profileLifetime: Double, deviceLifetime: Double, account: String?, device: [UInt8]?, challenge: [UInt8]?, query: [UInt8]?, keyID: String?, sessionID: String?, expiresAt: Double?, kind: String, challengeKind: String?, approvedChallenge: [UInt8]?, domains: [String]? = nil, fields: [UInt8]? = nil) {
+  public init(operation: String, domain: String, profile: [UInt8], now: Double, dc: [UInt8], dcDomain: String, generation: String, profileLifetime: Double, deviceLifetime: Double, account: String?, device: [UInt8]?, challenge: [UInt8]?, query: [UInt8]?, keyID: String?, sessionID: String?, expiresAt: Double?, kind: String, challengeKind: String?, approvedChallenge: [UInt8]?, domains: [String]? = nil, fields: [UInt8]? = nil, actorProfile: [UInt8]? = nil) {
     self.operation = operation
     self.domain = domain
     self.profile = profile
@@ -53,6 +56,7 @@ import JavaScriptEventLoop
     self.approvedChallenge = approvedChallenge
     self.domains = domains
     self.fields = fields
+    self.actorProfile = actorProfile
   }
 }
 
@@ -106,6 +110,9 @@ JavaScriptEventLoop.installGlobalExecutor()
         deviceLifetime <= 9_007_199_254_740_991 - now else {
         throw BlahError.invalidProfile
       }
+      // Only an invocation proof names an acting user.
+      guard input.actorProfile == nil || (input.operation == "prove" && input.challengeKind == "invocation")
+      else { throw BlahError.invalidChallenge }
       let backend = BrowserBackend(now: now, crypto: crypto)
       let deviceKey = try await DevicePrivateKey(backend.makePrivateKey(.p256, for: .device))
       let identityKey = input.operation != "prove" && !bytes(crypto.publicKey!("identity")).isEmpty
@@ -180,7 +187,8 @@ JavaScriptEventLoop.installGlobalExecutor()
         let relayedInvocation =
           input.challengeKind == "invocation" && identity.profile.allowsRelayedInvocation
         guard atHome || relayedInvocation else { throw BlahError.wrongHome }
-        proof = try await proveChallenge(input, identity: identity, home: home, connectedDC: dc)
+        proof = try await proveChallenge(input, identity: identity, home: home, connectedDC: dc,
+          backend: backend)
       case "create", "inspect": break
       default: throw BlahError.invalidProfile
       }

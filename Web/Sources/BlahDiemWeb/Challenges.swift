@@ -119,7 +119,7 @@ import JavaScriptKit
 
 func proveChallenge(
   _ input: IdentityRequest, identity: BasicIdentity<AnyBlahProfile>, home: Home,
-  connectedDC: Digest
+  connectedDC: Digest, backend: BrowserBackend
 ) async throws -> [UInt8] {
   let encoding = input.challenge ?? []
   let kind = input.challengeKind ?? ""
@@ -140,16 +140,39 @@ func proveChallenge(
   switch kind {
   case "invocation":
     guard info.domain == input.domain, let query = input.query else { throw BlahError.invalidChallenge }
-    let statement = InvocationStatement(
-      challenge: try InvocationChallenge(encoding: encoding), payload: query)
+    let challenge = try InvocationChallenge(encoding: encoding)
     if home.dc == connectedDC {
-      return try await identity.prove(statement).encoding
+      // The issuing DC numbers the query itself; the caller's own profile adds nothing.
+      return try await identity.prove(InvocationStatement(challenge: challenge, payload: query)).encoding
     }
-    return try await identity.prove(statement, viaRelayDC: connectedDC).encoding
+    // A relayed call: bind the caller's user, homed at the connected DC, when given.
+    var binding: InvocationStatement.UserBinding?
+    if let actorProfile = input.actorProfile {
+      binding = try await actorBinding(actorProfile, connectedDC: connectedDC, using: backend)
+    }
+    return try await identity.prove(
+      InvocationStatement(challenge: challenge, payload: query, binding: binding), viaRelayDC: connectedDC
+    ).encoding
   case "login": return try await identity.prove(LoginChallenge(encoding: encoding)).encoding
   case "oauthConsent": return try await identity.prove(OAuthConsentChallenge(encoding: encoding)).encoding
   case "accountLink": return try await identity.prove(AccountLinkChallenge(encoding: encoding)).encoding
   case "dcAdmin": return try await identity.prove(DCAdminChallenge(encoding: encoding)).encoding
   default: throw BlahError.invalidChallenge
   }
+}
+
+/// The acting user of a relayed invocation: a verified user profile, valid now, whose live
+/// home is the connected DC.
+func actorBinding(
+  _ encoding: [UInt8], connectedDC: Digest, using backend: BrowserBackend
+) async throws -> InvocationStatement.UserBinding {
+  // The same verification as `verifyProfile`; only a user can act.
+  let profile = try await AnyBlahProfile(verifying: encoding, using: backend)
+  guard case .user = profile else { throw BlahError.invalidProfile }
+  let now = backend.now
+  guard profile.validity.contains(now) else { throw BlahError.invalidProfile }
+  guard let home = profile.home, home.dc == connectedDC, home.isActive(at: now) else {
+    throw BlahError.wrongHome
+  }
+  return try InvocationStatement.UserBinding(actor: InvocationStatement.Hosting(profile))
 }

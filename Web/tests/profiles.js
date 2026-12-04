@@ -38,6 +38,16 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
     // The com.blahim value is the statement's record map; it re-encodes to the exact bytes.
     check(equal(encode(proof['com.blahim']), statement), 'Proof statement binding');
   };
+  // A user homed at the relay DC: the acting user of relayed channel and community calls.
+  const relayDC = bytes(Array(32).fill(9));
+  const actorSigner = await backend();
+  const actorRequest = {...base, kind: 'user', domain: 'actor.example.org', dc: relayDC};
+  const actor = await diem.identityOperation(actorRequest, actorSigner);
+  const shortActor = await diem.identityOperation({...actorRequest, domain: 'brief.example.org',
+    profileLifetime: 30, deviceLifetime: 30}, actorSigner);
+  const remoteChannel = await diem.identityOperation({...actorRequest, kind: 'channel', domain: 'remote.example.org'}, actorSigner);
+  const forgedActor = decode(actor.profile), forgedSigned = decode(forgedActor[4]);
+  forgedSigned[1][0] ^= 1; forgedActor[4] = bytes(encode(forgedSigned));
   for(const [kind, tag, domain, account] of [
     ['user', 1, 'person.example.org', '1000000'],
     ['channel', 2, 'channel.example.org', '997852516351'],
@@ -143,6 +153,37 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
     });
     await rejects(() => perform('prove', {...invokeExtra, approvedChallenge: []}));
     await rejects(() => perform('prove', {...invokeExtra, dc: Array(32).fill(8)}));
+    const sha512 = async payload => new Uint8Array(await crypto.subtle.digest('SHA-512', payload));
+    // At home the DC numbers the query itself: an actor profile is ignored and v1 is signed.
+    const unbound = encode({0: 5, 1: 1, 2: bytes(invocation), 3: 1, 4: await sha512(query)});
+    await verify(await perform('prove', {...invokeExtra, actorProfile: actor.profile}), signer, unbound);
+    await verify(await perform('prove', {...invokeExtra, actorProfile: [1, 2, 3]}), signer, unbound);
+    await rejectsWith(() => perform('inspect', {actorProfile: actor.profile}), 'invalidChallenge');
+    if(kind === 'channel' || kind === 'community') {
+      // Relayed: the challenge comes from the connected DC, which is not the identity's home.
+      const relayed = encode({0: 4, 1: 1, 2: domain, 3: nonce, 4: expires, 5: relayDC, 6: keyID, 7: sessionID});
+      const relayExtra = {...invokeExtra, dc: relayDC, challenge: relayed, approvedChallenge: relayed};
+      const relayedV1 = encode({0: 5, 1: 1, 2: bytes(relayed), 3: 1, 4: await sha512(query)});
+      await verify(await perform('prove', relayExtra), signer, relayedV1);
+      // With the caller's profile, version 2 binds its identity and home epoch as the actor.
+      const relayedV2 = encode({0: 5, 1: 2, 2: bytes(relayed), 3: 1, 4: await sha512(query),
+        5: [fromHex(actor.id), 1], 6: []});
+      await verify(await perform('prove', {...relayExtra, actorProfile: actor.profile}), signer, relayedV2);
+      const moved = await diem.identityOperation({...actorRequest, operation: 'home', profile: actor.profile,
+        dc: Array(32).fill(10)}, actorSigner);
+      const movedBack = await diem.identityOperation({...actorRequest, operation: 'home', profile: moved.profile}, actorSigner);
+      await verify(await perform('prove', {...relayExtra, actorProfile: movedBack.profile}), signer,
+        encode({0: 5, 1: 2, 2: bytes(relayed), 3: 1, 4: await sha512(query), 5: [fromHex(actor.id), 3], 6: []}));
+      // The actor must be a valid user profile whose live home is the connected DC.
+      await rejectsWith(() => perform('prove', {...relayExtra, actorProfile: first.profile}), 'wrongHome');
+      await rejectsWith(() => perform('prove', {...relayExtra, actorProfile: moved.profile}), 'wrongHome');
+      await rejectsWith(() => perform('prove', {...relayExtra, now: base.now + 31, actorProfile: shortActor.profile}), 'invalidProfile');
+      await rejects(() => perform('prove', {...relayExtra, actorProfile: remoteChannel.profile}));
+      await rejectsWith(() => perform('prove', {...relayExtra, actorProfile: encode(forgedActor)}), 'invalidSignature');
+      await rejects(() => perform('prove', {...relayExtra, actorProfile: [1, 2, 3]}));
+    } else {
+      await rejectsWith(() => perform('prove', {...invokeExtra, dc: relayDC, actorProfile: actor.profile}), 'wrongHome');
+    }
 
     const profileDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', decode(decode(created.profile)[4])[0]));
     const challenges = [
@@ -161,6 +202,7 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
       const extra = {challengeKind, challenge, approvedChallenge: challenge, expiresAt: expires,
         keyID: String(keyID), sessionID: String(sessionID)};
       await verify(await perform('prove', extra), signer, challenge);
+      await rejectsWith(() => perform('prove', {...extra, actorProfile: actor.profile}), 'invalidChallenge');
       await rejects(() => perform('prove', {...extra, approvedChallenge: encode({...fields, 100: 0})}));
       await rejects(() => perform('prove', {...extra, now: expires}));
       await rejects(() => perform('prove', {...extra, dcDomain: 'other.example.org'}));

@@ -83,7 +83,7 @@ for(const name of ['diem.js', 'device-link-worker.js', 'diem.wasm', 'diem.d.ts',
 // public derivation. The worker also derives public identity keys when checking
 // transferred seeds, and carries X-Wing (ML-KEM-768) for device links. Both bundles carry
 // the BridgeJS glue for every export.
-if(files['diem.wasm'].bytes > 658_000 || files['diem.wasm.br'].bytes > 211_000 ||
+if(files['diem.wasm'].bytes > 665_000 || files['diem.wasm.br'].bytes > 213_000 ||
   files['diem.js'].bytes > 138_000 || files['device-link-worker.js'].bytes > 191_000) {
   throw new Error('Web artifact exceeds its size budget; inspect before releasing.');
 }
