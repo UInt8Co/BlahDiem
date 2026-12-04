@@ -1,13 +1,17 @@
 import {decode} from './cbor.js';
 
 // Fixed, public test keys at the WebCrypto boundary; production session internals stay opaque.
+// The link worker draws two 32-byte random values: the X-Wing recipient seed (through
+// @noble/post-quantum) and the code secret. The native fixture uses its code secret as the
+// X-Wing seed too, so every 32-byte draw returns it. The P-256 HPKE fallback key is not in
+// the request and stays random.
 export async function installFixtureCrypto(vector) {
   const url = value => btoa(String.fromCharCode(...value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const point = decode(decode(vector.request)[3])[4];
-  const privateKey = await crypto.subtle.importKey('jwk', {
-    kty: 'EC', crv: 'P-256', x: url(point.slice(1, 33)), y: url(point.slice(33)), d: url(vector.recipientSecret)
-  }, {name: 'ECDH', namedCurve: 'P-256'}, true, ['deriveBits']);
-  const publicKey = await crypto.subtle.importKey('raw', point, {name: 'ECDH', namedCurve: 'P-256'}, true, []);
+  const secret = decode(vector.code)[3];
+  if(decode(decode(vector.request)[3])[3] !== 6 || secret.length !== 32 ||
+    secret.some((byte, i) => byte !== vector.recipientSecret[i])) {
+    throw new Error('Native fixture must use an X-Wing recipient seeded with its code secret');
+  }
   const signingPoint = decode(decode(vector.request)[2])[4];
   const signingPrivateKey = await crypto.subtle.importKey('jwk', {
     kty: 'EC', crv: 'P-256', x: url(signingPoint.slice(1, 33)), y: url(signingPoint.slice(33)), d: url(vector.deviceSecret)
@@ -16,13 +20,12 @@ export async function installFixtureCrypto(vector) {
     {name: 'ECDSA', namedCurve: 'P-256'}, true, []);
   const generateKey = SubtleCrypto.prototype.generateKey;
   SubtleCrypto.prototype.generateKey = function(algorithm, ...args) {
-    if(algorithm.name === 'ECDH') return Promise.resolve({privateKey, publicKey});
     if(algorithm.name === 'ECDSA') return Promise.resolve({privateKey: signingPrivateKey, publicKey: signingPublicKey});
     return generateKey.call(this, algorithm, ...args);
   };
   const getRandomValues = Crypto.prototype.getRandomValues;
   Crypto.prototype.getRandomValues = function(array) {
-    if(array.byteLength === 32) { array.set(Array.from({length: 32}, (_, i) => i)); return array; }
+    if(array.byteLength === 32) { new Uint8Array(array.buffer, array.byteOffset, 32).set(secret); return array; }
     return getRandomValues.call(this, array);
   };
   return () => {

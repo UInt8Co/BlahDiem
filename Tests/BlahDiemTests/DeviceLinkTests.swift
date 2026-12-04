@@ -155,14 +155,19 @@ extension DeviceLinkTests {
   /// Native responses the web runtime opens, and its browsers' responses opened natively.
   /// Set `BLAH_DEVICE_LINK_GENERATE=1` to rewrite the native fixture; the web tests
   /// rewrite the browser fixture, which this test checks whenever it exists.
+  ///
+  /// The request is the one a browser makes when its random draws are fixed: the link
+  /// worker draws the X-Wing recipient seed and the code secret as 32 random bytes each,
+  /// and the web fixture returns `secret` for both, so the recipient is X-Wing seeded with
+  /// `secret`. Responses are HPKE-sealed with fresh randomness and differ per generation.
   @Test func nativeBrowserFixtures() async throws {
     let nativeURL = Self.vectorDirectory.appendingPathComponent("device-link-native.json")
     if ProcessInfo.processInfo.environment["BLAH_DEVICE_LINK_GENERATE"] == "1" {
-      let recipientSecret = Array(repeating: UInt8(0), count: 31) + [1]
+      let recipientSecret = secret
       let deviceSecret = Array(repeating: UInt8(7), count: 32)
       let entropy = Array(repeating: UInt8(8), count: 32)
       let signerSecret = Array(repeating: UInt8(9), count: 32)
-      let recipient = try await backend.makeEncryptionKey(.p256, restoring: recipientSecret)
+      let recipient = try await backend.makeEncryptionKey(.xWing, restoring: recipientSecret)
       let device = try DevicePrivateKey(await backend.makePrivateKey(.p256, for: .device, restoring: deviceSecret))
       let seed = try IdentitySeed(entropy: entropy)
       let root = try await seed.identityKey(.ed25519, using: backend)
@@ -193,7 +198,8 @@ extension DeviceLinkTests {
     let vector = try JSONDecoder().decode(InteropVector.self, from: Data(contentsOf: nativeURL))
     let request = try DeviceLinkRequest(encoding: vector.request)
     let code = try DeviceLinkCode(parameter: vector.parameter)
-    let recipient = try await backend.makeEncryptionKey(.p256, restoring: vector.recipientSecret)
+    let recipient = try await backend.makeEncryptionKey(.xWing, restoring: vector.recipientSecret)
+    #expect(request.recipient == recipient.publicKey && request.recipient.algorithm == .xWing)
     #expect(code.encoding == vector.code)
     #expect(DeviceLinkContext(code: code).encoding == vector.context)
     #expect(request.encoding == vector.request)

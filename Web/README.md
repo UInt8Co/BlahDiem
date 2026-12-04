@@ -252,8 +252,11 @@ Tests run Blah's operations in Window, DedicatedWorker and SharedWorker under Ch
 and WebKit: identity operations, profile and challenge rules, DC setup and discovery,
 recovery, and Blah device links, including native/browser HPKE interoperability
 (`tests/device-link-native.json`, and `tests/device-link-browser.json`, which the root
-package's `swift test` opens natively). Regenerate the browser fixture after a wire
-change with `BLAH_DEVICE_LINK_GENERATE=1 node tests/device-link-runner.mjs chromium webkit`.
+package's `swift test` opens natively). After a wire change, regenerate the native fixture
+from the repository root with `BLAH_DEVICE_LINK_GENERATE=1 swift test --filter nativeBrowserFixtures`;
+its request is deterministic, matching what the browser makes under the fixed random
+draws of `tests/device-link-fixture-crypto.js`. Then rebuild and regenerate the browser
+fixture with `BLAH_DEVICE_LINK_GENERATE=1 node tests/device-link-runner.mjs chromium webkit`.
 Diem's web tests cover the generic runtime.
 The [release workflow](../.github/workflows/web-release.yml) owns CI tool installation,
 testing and packaging.
