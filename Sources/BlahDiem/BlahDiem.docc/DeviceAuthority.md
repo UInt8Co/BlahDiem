@@ -51,7 +51,8 @@ changing devices re-signs everything verbatim.
 
 Blah's own records — the challenges and statements, ``InvocationChallenge`` and
 ``ClientNamespace`` — are canonical CBOR maps with a fixed numeric tag at key 0 and
-record version at key 1 (version 1, or version 2 for ``OAuthConsentChallenge``), and
+record version at key 1 (version 1; version 2 for ``OAuthConsentChallenge`` and for a
+bound ``InvocationStatement``), and
 expose their field numbers as `cborKey…` constants. Decoders
 validate required fields and keep unknown integer keys and application fields, so a
 statement re-encodes to the bytes it was decoded from. Tags 14–20 are retired and never
@@ -179,3 +180,15 @@ community through an administrator's home DC, callers explicitly opt in with
 community and that the challenge was issued by either its home DC or the named relay DC.
 An approval is signed only when it equals what the user reviewed. The DC verifies the
 ``BlahProof`` against the identity's current profile.
+
+An ``InvocationStatement`` signs the SHA-512 digest of the exact MTProto query, numbered by
+the DC that issued the challenge. Version 1 binds nothing else. Version 2 adds an
+``InvocationStatement/UserBinding``: the acting user and, for user numbers the query
+lists, the users they name, each as an ``InvocationStatement/Hosting`` — an identity ID and
+home epoch, which name one account wherever its number is local. A relayed call is run by
+the channel's home DC in the relay DC's numbering, so that DC checks the binding against
+the relay DC's mapping of those numbers instead of trusting it; it decides which calls
+need a binding. A version-1 decoder rejects version 2, so a binding is never ignored, and
+a version-1 record that happens to carry keys 5 or 6 stays unbound. BlahDiem knows no
+MTProto schema: it encodes and signs the binding, and the verifier checks it against the
+query.

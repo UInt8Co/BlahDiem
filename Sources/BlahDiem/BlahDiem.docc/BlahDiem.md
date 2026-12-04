@@ -50,6 +50,8 @@ let proof = try await identity.prove(loginChallenge)
 - ``LoginChallenge``
 - ``InvocationChallenge``
 - ``InvocationStatement``
+- ``InvocationStatement/UserBinding``
+- ``InvocationStatement/Hosting``
 - ``OAuthConsentChallenge``
 - ``AccountLinkChallenge``
 - ``DCAdminChallenge``

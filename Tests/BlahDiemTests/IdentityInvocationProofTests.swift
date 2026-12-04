@@ -148,6 +148,162 @@ import Testing
     }
   }
 
+  func hosting(_ seed: UInt8, epoch: UInt64 = 1) throws -> InvocationStatement.Hosting {
+    try .init(identity: Digest(hashing: [seed]), epoch: epoch)
+  }
+
+  func challenge(_ domain: String = "alice.one.example", dc: Digest = Fixture.dcID) throws
+    -> InvocationChallenge
+  {
+    try InvocationChallenge(
+      domain: DomainName(domain), nonce: Fixture.nonce, expiresAt: backend.now + 120, dc: dc,
+      transportKeyID: 42, sessionID: 73)
+  }
+
+  @Test func boundStatementsRoundTripAsVersionTwo() async throws {
+    let query: [UInt8] = [1, 2, 3, 4, 5]
+    let binding = try InvocationStatement.UserBinding(
+      actor: hosting(1, epoch: 3),
+      users: [.init(number: 9_007_199_254_740_991, hosting: hosting(2)), .init(number: 5, hosting: hosting(3))])
+    // The binding lists users by ascending number, whatever the input order.
+    #expect(binding.users.map(\.number) == [5, 9_007_199_254_740_991])
+    #expect(binding.hosting(of: 5) == (try hosting(3)) && binding.hosting(of: 6) == nil)
+
+    let bound = InvocationStatement(challenge: try challenge(), payload: query, binding: binding)
+    #expect(bound.version == 2 && bound.binding == binding && bound.matches(query))
+    let decoded = try InvocationStatement(encoding: bound.encoding)
+    #expect(decoded == bound && decoded.encoding == bound.encoding)
+    let fields = try CBOR(decoding: bound.encoding).recordValue(requiredKeys: 0..<7)
+    #expect(fields[1] == .unsigned(2))
+    #expect(fields[5] == .array([.bytes(Digest(hashing: [1]).bytes), .unsigned(3)]))
+    #expect(fields[6] == .array([
+      .array([.unsigned(5), .bytes(Digest(hashing: [3]).bytes), .unsigned(1)]),
+      .array([.unsigned(9_007_199_254_740_991), .bytes(Digest(hashing: [2]).bytes), .unsigned(1)]),
+    ]))
+
+    // An actor alone is a valid binding; unknown later keys survive re-encoding.
+    let actorOnly = InvocationStatement(
+      challenge: try challenge(), payload: query, binding: try .init(actor: hosting(1)))
+    var extended = try CBOR(decoding: actorOnly.encoding).recordValue(requiredKeys: 0..<7)
+    #expect(extended[6] == .array([]))
+    extended.fields[7] = .text("future")
+    extended.applications[try ApplicationID("org.example.x")] = .unsigned(1)
+    let future = try InvocationStatement(encoding: extended.value.encoded)
+    #expect(future.binding == actorOnly.binding && future.encoding == extended.value.encoded)
+
+    // Unbound statements stay version 1 and still decode as such.
+    let unbound = InvocationStatement(challenge: try challenge(), payload: query)
+    #expect(unbound.version == 1 && unbound.binding == nil)
+    #expect(try InvocationStatement(encoding: unbound.encoding) == unbound)
+    #expect(unbound != actorOnly && unbound.encoding != actorOnly.encoding)
+  }
+
+  @Test func versionsAreDistinguishedAndMalformedBindingsRefused() throws {
+    let bound = InvocationStatement(
+      challenge: try challenge(), payload: [1],
+      binding: try .init(actor: hosting(1), users: [.init(number: 7, hosting: hosting(2))]))
+    let record = try CBOR(decoding: bound.encoding).recordValue(requiredKeys: 0..<7)
+    func decode(_ edit: (inout CBOR.Record) throws -> Void) throws -> InvocationStatement {
+      var edited = record
+      try edit(&edited)
+      return try InvocationStatement(encoding: edited.value.encoded)
+    }
+    // A version-1 record carrying keys 5 and 6 is unbound: they are unknown fields there.
+    let legacy = try decode { $0.fields[1] = .unsigned(1) }
+    #expect(legacy.version == 1 && legacy.binding == nil && legacy != bound)
+    #expect(legacy.encoding == (try decode { $0.fields[1] = .unsigned(1) }).encoding)
+    #expect(try CBOR(decoding: legacy.encoding).recordValue(requiredKeys: 0..<7)[1] == .unsigned(1))
+
+    let user = { (entry: [CBOR]) in CBOR.array(entry) }
+    let id2 = CBOR.bytes(Digest(hashing: [2]).bytes), id3 = CBOR.bytes(Digest(hashing: [3]).bytes)
+    let refused: [(String, (inout CBOR.Record) -> Void)] = [
+      ("version 3", { $0.fields[1] = .unsigned(3) }),
+      ("version 0", { $0.fields[1] = .unsigned(0) }),
+      ("no actor", { $0.fields[5] = nil }),
+      ("no users", { $0.fields[6] = nil }),
+      ("actor epoch 0", { $0.fields[5] = .array([id2, .unsigned(0)]) }),
+      ("actor epoch above int64", { $0.fields[5] = .array([id2, .unsigned(UInt64(Int64.max) + 1)]) }),
+      ("short actor ID", { $0.fields[5] = .array([.bytes([UInt8](repeating: 1, count: 31)), .unsigned(1)]) }),
+      ("actor as a map", { $0.fields[5] = .map([.unsigned(0): id2, .unsigned(1): .unsigned(1)]) }),
+      ("actor with three entries", { $0.fields[5] = .array([id2, .unsigned(1), .unsigned(1)]) }),
+      ("users not an array", { $0.fields[6] = .unsigned(7) }),
+      ("unsorted users", {
+        $0.fields[6] = .array([user([.unsigned(8), id2, .unsigned(1)]), user([.unsigned(7), id3, .unsigned(1)])])
+      }),
+      ("duplicate users", {
+        $0.fields[6] = .array([user([.unsigned(7), id2, .unsigned(1)]), user([.unsigned(7), id3, .unsigned(1)])])
+      }),
+      ("user 0", { $0.fields[6] = .array([user([.unsigned(0), id2, .unsigned(1)])]) }),
+      ("user 2^53", { $0.fields[6] = .array([user([.unsigned(1 << 53), id2, .unsigned(1)])]) }),
+      ("user epoch 0", { $0.fields[6] = .array([user([.unsigned(7), id2, .unsigned(0)])]) }),
+      ("user without epoch", { $0.fields[6] = .array([user([.unsigned(7), id2])]) }),
+      ("17 users", {
+        $0.fields[6] = .array((1...17).map { user([.unsigned(UInt64($0)), id2, .unsigned(1)]) })
+      }),
+    ]
+    for (label, edit) in refused {
+      #expect(throws: BlahError.invalidChallenge, "\(label)") { try decode(edit) }
+    }
+    #expect(try decode { $0.fields[6] = .array((1...16).map { user([.unsigned(UInt64($0)), id2, .unsigned(1)]) }) }
+      .binding?.users.count == 16)
+
+    // The initialisers enforce the same limits.
+    #expect(throws: BlahError.invalidChallenge) { try InvocationStatement.Hosting(identity: Digest(hashing: [1]), epoch: 0) }
+    for users in [
+      [InvocationStatement.UserBinding.User(number: 0, hosting: try hosting(2))],
+      [.init(number: -1, hosting: try hosting(2))],
+      [.init(number: 1 << 53, hosting: try hosting(2))],
+      [.init(number: 4, hosting: try hosting(2)), .init(number: 4, hosting: try hosting(3))],
+      (1...17).map { .init(number: Int64($0), hosting: try! hosting(2)) },
+    ] {
+      #expect(throws: BlahError.invalidChallenge) { try InvocationStatement.UserBinding(actor: hosting(1), users: users) }
+    }
+  }
+
+  @Test func hostingNamesAProfilesCurrentHome() async throws {
+    var home = Fixture.home(account: 5)
+    home.epoch = 4
+    let alice = try await identity(home: home)
+    let hosting = try InvocationStatement.Hosting(alice.profile)
+    #expect(hosting.identity == alice.id && hosting.epoch == 4)
+    let unhosted = try await identity(home: nil)
+    #expect(throws: BlahError.wrongHome) { try InvocationStatement.Hosting(unhosted.profile) }
+  }
+
+  @Test func relayedProofsSignTheBindingTheyCarry() async throws {
+    let relayDC = Digest(hashing: [77])
+    let channel = try await BasicIdentity<ChannelProfile>(
+      HostedContent(home: Fixture.home(), domains: [DomainName("news.one.example")]), using: backend)
+    let query: [UInt8] = [9, 8, 7]
+    let binding = try InvocationStatement.UserBinding(actor: hosting(1, epoch: 2))
+    let statement = InvocationStatement(
+      challenge: try challenge("news.one.example", dc: relayDC), payload: query, binding: binding)
+    // Version 2 follows the same home rules as version 1.
+    await #expect(throws: BlahError.wrongHome) { try await channel.prove(statement) }
+    let proof = try await channel.prove(statement, viaRelayDC: relayDC)
+    let received = try BlahProof<InvocationStatement>(encoding: proof.encoding)
+    try await received.verify(against: channel.profile, using: backend)
+    #expect(received.statement.binding == binding && received.statement.matches(query))
+
+    // The binding is signed: a proof re-bound to another actor, or stripped to version 1,
+    // no longer verifies.
+    func rebound(_ edit: (inout CBOR.Record) -> Void) throws -> BlahProof<InvocationStatement> {
+      var signed = try CBOR(decoding: proof.encoding).mapValue()
+      var message = try CBOR(decoding: signed[.unsigned(0)]!.bytesValue()).mapValue()
+      var statement = try message[.text("com.blahim")]!.recordValue(requiredKeys: 0..<5)
+      edit(&statement)
+      message[.text("com.blahim")] = statement.value
+      signed[.unsigned(0)] = .bytes(CBOR.map(message).encoded)
+      return try BlahProof<InvocationStatement>(encoding: CBOR.map(signed).encoded)
+    }
+    let otherActor = try rebound { $0.fields[5] = .array([.bytes(Digest(hashing: [1]).bytes), .unsigned(3)]) }
+    #expect(otherActor.statement.binding?.actor.epoch == 3)
+    await #expect(throws: (any Error).self) { try await otherActor.verify(against: channel.profile, using: backend) }
+    let stripped = try rebound { $0.fields[1] = .unsigned(1) }
+    #expect(stripped.statement.binding == nil)
+    await #expect(throws: (any Error).self) { try await stripped.verify(against: channel.profile, using: backend) }
+  }
+
   @Test func oauthConsentBindsDiemApplicationIdentityAndValidatesRedirectURI() async throws {
     let alice = try await identity()
     let appIdentity = try await BasicIdentity<ApplicationProfile>(

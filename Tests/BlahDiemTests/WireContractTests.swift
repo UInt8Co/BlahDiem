@@ -57,7 +57,15 @@ import Testing
       transportKeyID: 42, sessionID: 73)
     let statement = InvocationStatement(challenge: invocation, payload: [1])
     let s = try CBOR(decoding: statement.encoding).recordValue(requiredKeys: 0..<5)
-    #expect(s[0] == .unsigned(5) && s[2] == .bytes(invocation.encoding) && s[3] == .unsigned(1))
+    #expect(s[0] == .unsigned(5) && s[1] == .unsigned(1) && s[2] == .bytes(invocation.encoding) && s[3] == .unsigned(1))
+    #expect(Set(s.fields.keys) == [0, 1, 2, 3, 4])
+    let actor = try InvocationStatement.Hosting(identity: Fixture.dcID, epoch: 2)
+    let bound = InvocationStatement(challenge: invocation, payload: [1],
+      binding: try .init(actor: actor, users: [.init(number: 77, hosting: actor)]))
+    let b = try CBOR(decoding: bound.encoding).recordValue(requiredKeys: 0..<7)
+    #expect(b[1] == .unsigned(2) && b[4] == s[4] && Set(b.fields.keys) == [0, 1, 2, 3, 4, 5, 6])
+    #expect(b[5] == .array([.bytes(Fixture.dcID.bytes), .unsigned(2)]))
+    #expect(b[6] == .array([.array([.unsigned(77), .bytes(Fixture.dcID.bytes), .unsigned(2)])]))
     #expect(try CBOR(decoding: invocation.encoding).recordValue(requiredKeys: 0..<8)[0] == .unsigned(4))
   }
 

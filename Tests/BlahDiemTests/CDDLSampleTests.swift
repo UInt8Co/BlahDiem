@@ -230,6 +230,51 @@ import Testing
       invocationStatement) { $0[.unsigned(3)] = .unsigned(2) }
     try rejected(InvocationStatement.self, "invocation-statement", "invocation-not-a-challenge",
       invocationStatement) { $0[.unsigned(2)] = .bytes([0]) }
+    // Version 2 binds the actor and listed users; version 1 treats keys 5 and 6 as unknown.
+    // CDDL cannot state the users' order; IdentityInvocationProofTests checks it.
+    let actor = try InvocationStatement.Hosting(identity: alice.id, epoch: 1)
+    let bound = InvocationStatement(challenge: invocation, payload: [1, 2, 3], binding: try .init(
+      actor: actor, users: [.init(number: 42, hosting: actor),
+        .init(number: 9_007_199_254_740_991, hosting: try .init(identity: Fixture.dcID, epoch: 3))]))
+    try await statement("invocation-statement", "invocation-statement-v2", bound)
+    try await statement("invocation-statement", "invocation-statement-v2-actor-only",
+      InvocationStatement(challenge: invocation, payload: [1, 2, 3], binding: try .init(actor: actor)))
+    var boundExtended = try CBOR(decoding: bound.encoding).mapValue()
+    boundExtended[.unsigned(7)] = .text("future")
+    try samples.valid("invocation-statement", "invocation-statement-v2-extensions",
+      CBOR.map(boundExtended).encoded) { _ = try InvocationStatement(encoding: $0) }
+    var legacy = try CBOR(decoding: bound.encoding).mapValue()
+    legacy[.unsigned(1)] = .unsigned(1)
+    try samples.valid("invocation-statement", "invocation-statement-v1-with-keys-5-6",
+      CBOR.map(legacy).encoded) { bytes throws in
+      let decoded = try InvocationStatement(encoding: bytes)
+      #expect(decoded.binding == nil)
+    }
+    let id = CBOR.bytes(alice.id.bytes)
+    try rejected(InvocationStatement.self, "invocation-statement", "invocation-v3", bound) {
+      $0[.unsigned(1)] = .unsigned(3)
+    }
+    try rejected(InvocationStatement.self, "invocation-statement", "invocation-v2-without-actor", bound) {
+      $0[.unsigned(5)] = nil
+    }
+    try rejected(InvocationStatement.self, "invocation-statement", "invocation-v2-without-users", bound) {
+      $0[.unsigned(6)] = nil
+    }
+    try rejected(InvocationStatement.self, "invocation-statement", "invocation-v2-actor-epoch-0", bound) {
+      $0[.unsigned(5)] = .array([id, .unsigned(0)])
+    }
+    try rejected(InvocationStatement.self, "invocation-statement", "invocation-v2-user-0", bound) {
+      $0[.unsigned(6)] = .array([.array([.unsigned(0), id, .unsigned(1)])])
+    }
+    try rejected(InvocationStatement.self, "invocation-statement", "invocation-v2-user-2^53", bound) {
+      $0[.unsigned(6)] = .array([.array([.unsigned(1 << 53), id, .unsigned(1)])])
+    }
+    try rejected(InvocationStatement.self, "invocation-statement", "invocation-v2-17-users", bound) {
+      $0[.unsigned(6)] = .array((1...17).map { .array([.unsigned(UInt64($0)), id, .unsigned(1)]) })
+    }
+    try rejected(InvocationStatement.self, "invocation-statement", "invocation-v2-short-identity", bound) {
+      $0[.unsigned(5)] = .array([.bytes([UInt8](repeating: 1, count: 31)), .unsigned(1)])
+    }
 
     let consent = try OAuthConsentChallenge(dc: Fixture.dc, nonce: Fixture.nonce, expiresAt: soon,
       appID: 17, appName: "Notes", appVersion: 2, redirectURI: "https://notes.example/callback",

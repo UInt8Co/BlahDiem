@@ -29,7 +29,8 @@ blah-record =
   client-namespace /
   blah-device-link-grant
 
-; Blah record tags at key 0; key 1 is the record version (1, or 2 for OAuth consent).
+; Blah record tags at key 0; key 1 is the record version (1; 2 for OAuth consent and for
+; a bound invocation statement).
 ; Tags 14–20 are retired and never reused. Sources/BlahDiem/BlahDiemWire.swift.
 blah-tag-login = 3
 blah-tag-invocation-challenge = 4
@@ -310,15 +311,36 @@ invocation-challenge = {
   blah-unknown<7>,
 }
 
-; A challenge and the digest of the exact wrapped MTProto query it authorizes.
-invocation-statement = {
-  0: blah-tag-invocation-statement,
-  1: 1,
-  2: bstr .cbor invocation-challenge,
-  3: 1,                            ; digest algorithm: SHA-512
-  4: bstr .size 64,                ; SHA-512 of the payload
+; A challenge and the digest of the exact wrapped MTProto query it authorizes. Version 2
+; also binds the acting user and the users behind listed numbers of the query; a version-1
+; record keeps keys 5 and 6 as unknown fields and binds nothing.
+invocation-statement = invocation-statement-v1 / invocation-statement-v2
+
+invocation-statement-v1 = {
+  invocation-statement-header<1>,
   blah-unknown<4>,
 }
+
+invocation-statement-v2 = {
+  invocation-statement-header<2>,
+  5: user-hosting,                 ; the acting user
+  6: [0*16 bound-user],            ; strictly ascending by number
+  blah-unknown<6>,
+}
+
+invocation-statement-header<version> = (
+  0: blah-tag-invocation-statement,
+  1: version,
+  2: bstr .cbor invocation-challenge,
+  3: 1,                            ; digest algorithm: SHA-512
+  4: bstr .size 64,                ; SHA-512 of the payload, in the issuing DC's numbering
+)
+
+; A canonical user: identity ID and home epoch.
+user-hosting = [digest, positive-int64]
+
+; A user number as it appears in the signed query, and the user it names.
+bound-user = [1..9007199254740991, digest, positive-int64]
 
 ; A consent to one OAuth authorization-code request, signed only when it equals what
 ; the user reviewed. Version 2 binds Diem applications to their 256-bit identity ID and
