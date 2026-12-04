@@ -82,7 +82,9 @@ itself as account 777000. DC creation uses `dcSetup`; changing its account or ho
   `community`, `bot`, `stickerSet`, `dc` or `application` profile without domain binding or private keys; only
   `crypto.verify` is required. Diem validates the record, every device certificate
   and the content signature at the profile's `notBefore`; BlahDiem validates its kind
-  and its `com.blahim` fields. It replaces Diem's generic `verifyProfile`. Invalid signatures or structure reject with the native error
+  and its `com.blahim` fields. As in Diem's, a stored profile's high-S P-256 signatures
+  verify as stored while `crypto.verify` receives only low-S ones; proofs must be low-S.
+  It replaces Diem's generic `verifyProfile`. Invalid signatures or structure reject with the native error
   code (for example `invalidSignature` or `invalidProfile`).
   The returned `ProfileInfo` contains `id` (lowercase hex), `kind`, `generation`,
   `revision`, `notBefore`, `expiresAt`, `lapsed`, ordered `domains`, and nullable

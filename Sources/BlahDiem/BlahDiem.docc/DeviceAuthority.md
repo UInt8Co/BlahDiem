@@ -107,6 +107,9 @@ Use Diem's `init(verifying:using:)` for public profiles returned by a DC, such a
 profile's `notBefore`, so a stored profile can still verify after expiry. Check `profile.validity.contains(now)`
 to determine whether its window is current. This performs no domain binding; callers
 pin the expected identity and retain monotonic generation/revision floors.
+A profile is a stored record (Diem's `SignaturePolicy.stored`): a P-256 device certificate
+or content signature may be high-S, as records signed before Diem enforced low-S are, and
+still verifies as stored. Blah's challenge proofs are fresh signatures and must be low-S.
 
 A hosted identity names its ``Home``: the DC's identity ID, the epoch of the hosting
 and, once allocated, the account number. A later epoch is a new account. Every domain

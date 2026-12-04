@@ -2,7 +2,7 @@ import challenge from './challenge.js';
 import {encode, decode} from './cbor.js';
 import {createDiem} from '../dist/diem.js';
 import {exerciseProfiles} from './profiles.js';
-import {backend as makeBackend, signers, normalizeP256} from './signers.js';
+import {backend as makeBackend, signers, normalizeP256, twinP256} from './signers.js';
 import {exerciseLinkCustody} from './link-custody.js';
 
 // Blah's operations in its runtime. Diem's web tests cover seeds, custody, hosting and
@@ -105,6 +105,11 @@ export async function run({engine, realm}) {
   const publicNative = await diem.verifyProfile(encode(envelope), base.now, {verify: alice.verify});
   check(publicNative.id === native.id && publicNative.kind === 'user' && !publicNative.lapsed,
     'Public P-256 profile verification');
+  // A profile stored before Diem enforced low S keeps verifying as stored, through a
+  // verifier that refuses high S.
+  envelope[4] = new Uint8Array(encode({0: message, 1: twinP256(signature)}));
+  const highS = await diem.verifyProfile(encode(envelope), base.now, {verify: alice.verify});
+  check(highS.id === native.id && highS.revision === publicNative.revision, 'High-S stored P-256 profile verification');
   // The optimized build must still reject tampered canonical profiles.
   const corrupt = [...removed.profile]; corrupt[corrupt.length - 1] ^= 1;
   await rejects(() => perform('inspect', {}, corrupt));

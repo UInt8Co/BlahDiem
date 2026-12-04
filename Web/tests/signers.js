@@ -10,13 +10,16 @@ const isZero32 = (b, o) => { let a = 0; for(let i = 0; i < 32; i++) a |= b[o + i
 const compare32 = (b, o, t) => { for(let i = 0; i < 32; i++) if(b[o + i] !== t[i]) return b[o + i] - t[i]; return 0; };
 const isLowSP256 = s => s.length === 64 && !isZero32(s, 0) && compare32(s, 0, P256_N) < 0 &&
   !isZero32(s, 32) && compare32(s, 32, P256_HALF_N) <= 0;
+// (r, n - s): the other of a P-256 signature's two valid forms.
+export const twinP256 = raw => {
+  const s = new Uint8Array(raw);
+  let borrow = 0;
+  for(let i = 31; i >= 0; i--) { const d = P256_N[i] - s[32 + i] - borrow; s[32 + i] = d & 0xff; borrow = d < 0 ? 1 : 0; }
+  return s;
+};
 export const normalizeP256 = raw => {
   const s = new Uint8Array(raw);
-  if(s.length === 64 && compare32(s, 32, P256_HALF_N) > 0) {
-    let borrow = 0;
-    for(let i = 31; i >= 0; i--) { const d = P256_N[i] - s[32 + i] - borrow; s[32 + i] = d & 0xff; borrow = d < 0 ? 1 : 0; }
-  }
-  return s;
+  return s.length === 64 && compare32(s, 32, P256_HALF_N) > 0 ? twinP256(s) : s;
 };
 
 export async function verify(key, message, signature) {
