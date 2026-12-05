@@ -235,7 +235,7 @@ public struct InvocationStatement: BlahStatement {
 
   /// Whether this statement authorizes exactly `payload`.
   public func matches(_ payload: [UInt8]) -> Bool {
-    constantTimeEqual(payloadDigest.span, SHA2.sha512(payload).span)
+    constantTimeEqual(payloadDigest, SHA2.sha512(payload))
   }
 
   /// Requires a live challenge from this identity's home DC for a domain that serves its

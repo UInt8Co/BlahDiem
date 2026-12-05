@@ -390,8 +390,10 @@ public struct ApplicationProfile: BlahProfile {
 
   /// An absolute `https` URL with a host, no userinfo and no fragment, of printable ASCII.
   static func isHTTPSURL(_ url: String) -> Bool {
-    let bytes = Array(url.utf8)
-    let span = bytes.span
+    withSpan(Array(url.utf8), isHTTPSURL)
+  }
+
+  private static func isHTTPSURL(_ span: Span<UInt8>) -> Bool {
     guard (1...maximumURLBytes).contains(span.count),
       Self.hasAllowedURLCharacters(span),
       Self.matchesLiteral(span, at: 0, "https://")
@@ -410,8 +412,10 @@ public struct ApplicationProfile: BlahProfile {
   /// ``maximumURLBytes`` bytes, and no reserved OAuth query parameters (`code`, `state`,
   /// `iss`, `error`).
   public static func isValidRedirectURI(_ uri: String) -> Bool {
-    let bytes = Array(uri.utf8)
-    let span = bytes.span
+    withSpan(Array(uri.utf8), isValidRedirectURI)
+  }
+
+  private static func isValidRedirectURI(_ span: Span<UInt8>) -> Bool {
     guard (1...maximumURLBytes).contains(span.count),
       Self.hasAllowedURLCharacters(span),
       let colon = Self.firstIndex(of: 0x3A, in: span, from: 0),
@@ -490,6 +494,12 @@ public struct ApplicationProfile: BlahProfile {
 
   private static func isASCIIHex(_ b: UInt8) -> Bool {
     isASCIIDigit(b) || (0x41...0x46).contains(b) || (0x61...0x66).contains(b)
+  }
+
+  /// Borrows `bytes` as a `Span`. `Array.span` needs the macOS/iOS 26 runtime; this works on
+  /// every deployment target BlahDiem declares.
+  private static func withSpan<R>(_ bytes: [UInt8], _ body: (Span<UInt8>) -> R) -> R {
+    bytes.withUnsafeBufferPointer { body(Span(_unsafeElements: $0)) }
   }
 
   private static func hexValue(_ b: UInt8) -> UInt8? {
@@ -629,22 +639,20 @@ public struct ApplicationProfile: BlahProfile {
   private static func isReservedOAuthParamName(_ span: Span<UInt8>, from start: Int, to end: Int) -> Bool {
     // Longest reserved parameter name is "state"/"error" (5 bytes); percent-encoded at most 15 bytes.
     guard end - start <= 15 else { return false }
-    var decoded = InlineArray<15, UInt8>(repeating: 0)
-    var count = 0
+    var decoded: [UInt8] = []
+    decoded.reserveCapacity(end - start)
     var i = start
     while i < end {
       let b = span[i]
       if b == 0x25, i + 2 < end, let hi = hexValue(span[i + 1]), let lo = hexValue(span[i + 2]) {
-        decoded[count] = (hi << 4) | lo
-        count += 1
+        decoded.append((hi << 4) | lo)
         i += 3
       } else {
-        decoded[count] = b
-        count += 1
+        decoded.append(b)
         i += 1
       }
     }
-    return Self.isReservedName(decoded.span, count: count)
+    return withSpan(decoded) { Self.isReservedName($0, count: decoded.count) }
   }
 
   private static func isReservedName(_ nameSpan: Span<UInt8>, count: Int) -> Bool {
@@ -687,32 +695,20 @@ public struct ApplicationWirePair: Hashable, Sendable {
     let d = SHA2.sha256(Self.context + id.bytes)
     let prefix = d[0..<4].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
     apiID = Int32(bitPattern: UInt32(bitPattern: Self.firstAPIID) | (prefix & 0x3FFF_FFFF))
-    let digits: InlineArray<16, UInt8> = [
-      0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
-      0x38, 0x39, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66,
-    ]
-    var hex = InlineArray<32, UInt8>(repeating: 0)
-    for i in 0..<16 {
-      let byte = d[4 + i]
-      hex[i * 2] = digits[Int(byte >> 4)]
-      hex[i * 2 + 1] = digits[Int(byte & 15)]
+    let digits = Array("0123456789abcdef".utf8)
+    var hex: [UInt8] = []
+    hex.reserveCapacity(32)
+    for byte in d[4..<20] {
+      hex.append(digits[Int(byte >> 4)])
+      hex.append(digits[Int(byte & 15)])
     }
-    apiHash = hex.span.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
+    apiHash = String(decoding: hex, as: UTF8.self)
   }
 
   /// Whether `apiID` and `apiHash` match this application's full derived wire pair
   /// (158 bits total), comparing `apiHash` in constant time.
   public func matches(apiID: Int32, apiHash: String) -> Bool {
     guard self.apiID == apiID else { return false }
-    let expected = Array(self.apiHash.utf8)
-    let actual = Array(apiHash.utf8)
-    guard expected.count == actual.count else { return false }
-    let expectedSpan = expected.span
-    let actualSpan = actual.span
-    var diff: UInt8 = 0
-    for i in expectedSpan.indices {
-      diff |= expectedSpan[i] ^ actualSpan[i]
-    }
-    return diff == 0
+    return constantTimeEqual(Array(self.apiHash.utf8), Array(apiHash.utf8))
   }
 }
