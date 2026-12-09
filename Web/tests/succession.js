@@ -1,0 +1,121 @@
+import {encode, decode} from './cbor.js';
+import {signers, sign} from './signers.js';
+
+// Blah's succession and legacy-cutoff operations: a legacy (Ed25519) DC renews, succeeds
+// and is followed; a legacy hosted identity succeeds; a home at the DC's predecessor proves
+// for its successor only until the cutoff.
+const bytes = value => new Uint8Array(value);
+const hex = value => Array.from(value, byte => byte.toString(16).padStart(2, '0')).join('');
+const fromHex = text => bytes(text.match(/../g).map(pair => parseInt(pair, 16)));
+const sha256 = async value => bytes(await crypto.subtle.digest('SHA-256', bytes(value)));
+const base64url = text => bytes(Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));
+
+/** The seed's legacy Ed25519 identity, derived independently, restored through `seeds.identity`. */
+async function legacyIdentity(diem, seed) {
+  const key = await crypto.subtle.importKey('raw', bytes(seed), 'HKDF', false, ['deriveBits']);
+  const secret = bytes(await crypto.subtle.deriveBits({name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(),
+    info: bytes(encode({0: 'Diem/identity-seed', 1: 1, 2: 1, 3: 1}))}, key, 256));
+  const pkcs8 = bytes([0x30, 0x2e, 2, 1, 0, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 4, 0x22, 4, 0x20, ...secret]);
+  const jwk = await crypto.subtle.exportKey('jwk', await crypto.subtle.importKey('pkcs8', pkcs8, 'Ed25519', true, ['sign']));
+  return diem.seeds.identity(seed, bytes(encode({0: 'Diem/key', 1: 3, 2: 1, 3: 1, 4: base64url(jwk.x)})));
+}
+
+async function p384() {
+  const pair = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-384'}, false, ['sign']);
+  return {privateKey: pair.privateKey, publicKey: bytes(await crypto.subtle.exportKey('raw', pair.publicKey))};
+}
+
+/** A Diem v5 profile signed independently: one device, Blah's map as given. */
+async function signProfile({identity, device, domains, blah, notBefore, lifetime = 86_400}) {
+  const identityID = await sha256(identity.publicKey);
+  const deviceKey = bytes(encode({0: 'Diem/key', 1: 3, 2: 2, 3: 7, 4: device.publicKey}));
+  const certificate = encode({0: 'Diem/device', 1: 3, 2: identityID, 3: 1, 4: deviceKey, 5: notBefore, 6: notBefore + 30 * 86_400});
+  const content = encode({0: 'Diem/profile-content', 1: 5, 2: identityID, 3: 1, 4: await sha256(deviceKey), 5: 1,
+    6: new Uint8Array(), 7: notBefore, 8: notBefore + lifetime, 9: domains, 'com.blahim': blah});
+  return bytes(encode({0: 'Diem/profile', 1: 5, 2: identity.publicKey,
+    3: [bytes(encode({0: bytes(certificate), 1: await sign(identity.signer, certificate)}))],
+    4: bytes(encode({0: bytes(content), 1: await sign(device.privateKey, content)}))}));
+}
+
+export async function exerciseSuccession({diem, check, rejects}) {
+  const rejectsWith = async(action, message) => {
+    try { await action(); } catch(error) { check(String(error).includes(message), `Expected ${message}, got ${error}`); return; }
+    throw new Error(`Expected ${message} rejection`);
+  };
+  const cutoff = diem.legacyCutoff, now = cutoff - 86_400;
+  check(cutoff === 1798761600, 'The runtime exposes the legacy cutoff');
+  const verifier = {verify: (await import('./signers.js')).verify};
+  // A legacy DC published before the ML-DSA-65 default.
+  const seed = diem.seeds.generate().entropy, legacy = await legacyIdentity(diem, seed);
+  const blah = {0: 5, 2: [{0: 'dc.example.org', 1: 443, 2: true, 3: 1, 4: '/apiws'}],
+    3: [{0: 'dc.example.org', 1: 8443, 2: true, 3: 0, 4: null}], 4: 'transport-public-key', 5: 1};
+  const data = encode({9: ['dc.example.org'], 'com.blahim': blah});
+  const old = await signProfile({identity: legacy, device: await p384(), domains: ['dc.example.org'], blah, notBefore: now, lifetime: 10 * 86_400});
+  const oldInfo = await diem.verifyDCProfile('dc.example.org', old, now, verifier);
+  check(oldInfo.pin === legacy.id && oldInfo.predecessor === null, 'A legacy DC is adopted before the cutoff');
+  await rejectsWith(() => diem.verifyDCProfile('dc.example.org', old, cutoff, verifier), 'legacyAlgorithm');
+  check((await diem.verifyProfile(old, cutoff, verifier)).id === legacy.id, 'A stored legacy DC profile still verifies');
+  // It renews with the identity its seed restores, then succeeds to the seed's ML-DSA-65 identity.
+  const setup = {data, seed, now, device: await p384()};
+  const renewed = await diem.dcSetup({...setup, profile: old, now: now + 10});
+  check(renewed.id === legacy.id, 'A legacy DC renews with its restored identity');
+  const successor = await diem.dcSetup({...setup, profile: renewed.profile, now: now + 20, succeed: true});
+  const mlDSA = await diem.seeds.identity(seed);
+  check(successor.id === mlDSA.id && successor.id !== legacy.id, 'The successor DC is the seed\'s ML-DSA-65 identity');
+  const record = decode(decode(decode(successor.profile)[4])[0])['com.blahim'][6];
+  const verified = await diem.verifyIdentitySuccession(record, verifier);
+  check(verified.predecessor === legacy.id && verified.successor === successor.id, 'The successor carries its record at key 6');
+  const followed = await diem.verifyDCProfile('dc.example.org', successor.profile, now + 20, verifier, legacy.id);
+  check(followed.pin === successor.id && followed.predecessor === legacy.id && followed.id === successor.id, 'A pinned client follows the succession');
+  const afterCutoff = await diem.verifyDCProfile('dc.example.org', successor.profile, cutoff, verifier, legacy.id);
+  check(afterCutoff.pin === successor.id, 'A recorded succession is followed after the cutoff');
+  await rejectsWith(() => diem.verifyDCProfile('dc.example.org', successor.profile, now + 20, verifier, hex(new Uint8Array(32).fill(3))), 'wrongHome');
+  await rejects(() => diem.verifyDCProfile('dc.example.org', successor.profile, now + 20, verifier, 'not-hex'));
+  const successorRenewed = await diem.dcSetup({...setup, profile: successor.profile, now: now + 30});
+  check(successorRenewed.id === successor.id && equalBytes(decode(decode(decode(successorRenewed.profile)[4])[0])['com.blahim'][6], record),
+    'A successor DC keeps its record on renewal');
+  await rejects(() => diem.dcSetup({...setup, profile: successor.profile, now: now + 30, succeed: true}));
+  await rejects(() => diem.dcSetup({...setup, succeed: true}));
+
+  // A user homed at the DC's old ID proves for its successor with the DC profile, until the cutoff.
+  const user = await (await import('./signers.js')).backend(diem);
+  const request = {kind: 'user', domain: 'alice.example.org', dc: fromHex(legacy.id), dcDomain: 'dc.example.org', generation: '1', now};
+  let profile = (await diem.identityOperation({...request, operation: 'create', profile: []}, user)).profile;
+  profile = (await diem.identityOperation({...request, operation: 'account', profile, account: '1000000'}, user)).profile;
+  const challengeAt = time => encode({0: 4, 1: 1, 2: request.domain, 3: new Uint8Array(32).fill(7), 4: time + 60,
+    5: fromHex(successor.id), 6: 18446744073709551614n, 7: 18446744073709551613n});
+  const prove = (time, extra = {}) => diem.identityOperation({...request, operation: 'prove', profile, now: time,
+    dc: fromHex(successor.id), challengeKind: 'invocation', challenge: challengeAt(time), approvedChallenge: challengeAt(time),
+    expiresAt: time + 60, keyID: '18446744073709551614', sessionID: '18446744073709551613', query: [1, 2, 3],
+    dcProfile: successor.profile, ...extra}, user);
+  check((await prove(now + 40)).proof.length > 0, 'A predecessor home proves for the successor DC');
+  await rejectsWith(() => prove(now + 40, {dcProfile: undefined}), 'wrongHome');
+  await rejectsWith(() => prove(now + 40, {dcProfile: old}), 'wrongHome');
+  await rejectsWith(() => prove(cutoff), 'wrongHome');
+
+  // A legacy hosted identity succeeds to its seed's ML-DSA-65 identity, homed at the new DC ID.
+  const legacyUser = signers(legacy, await p384());
+  const hosted = {...request, dc: fromHex(successor.id)};
+  let predecessor = (await diem.identityOperation({...hosted, operation: 'create', profile: []}, legacyUser)).profile;
+  predecessor = (await diem.identityOperation({...hosted, operation: 'account', profile: predecessor, account: '1000001'}, legacyUser)).profile;
+  const {record: userRecord, successor: next} = await diem.seeds.succession(seed, legacy.publicKey);
+  const nextSigner = signers(next, await p384());
+  const succeeded = await diem.identityOperation({...hosted, operation: 'succeed', profile: predecessor, now: now + 50}, nextSigner);
+  check(succeeded.id === next.id && succeeded.account === '1000001' && succeeded.namespace !== '', 'The successor keeps the account');
+  check(equalBytes(decode(decode(decode(succeeded.profile)[4])[0])['com.blahim'][2], fromHex(legacy.id)), 'The successor names its predecessor');
+  const renamed = await diem.identityOperation({...hosted, operation: 'domains', profile: succeeded.profile,
+    domains: ['alice.example.org', 'next.example.org'], now: now + 60}, nextSigner);
+  check(equalBytes(decode(decode(decode(renamed.profile)[4])[0])['com.blahim'][2], fromHex(legacy.id)), 'Revisions keep the predecessor');
+  check((await diem.verifyIdentitySuccession(userRecord, verifier)).successor === succeeded.id, 'The record names the successor');
+  await rejects(() => diem.identityOperation({...hosted, operation: 'succeed', profile: succeeded.profile, now: now + 60}, nextSigner));
+  await rejects(() => diem.identityOperation({...hosted, operation: 'succeed', profile: predecessor, now: now + 60}, legacyUser));
+  // From the cutoff a legacy identity no longer signs proofs.
+  const legacyChallenge = encode({0: 4, 1: 1, 2: request.domain, 3: new Uint8Array(32).fill(7), 4: cutoff + 60,
+    5: fromHex(successor.id), 6: 1n, 7: 2n});
+  await rejectsWith(() => diem.identityOperation({...hosted, operation: 'prove', profile: predecessor, now: cutoff,
+    challengeKind: 'invocation', challenge: legacyChallenge, approvedChallenge: legacyChallenge, expiresAt: cutoff + 60,
+    keyID: '1', sessionID: '2', query: [1]}, legacyUser), 'legacyAlgorithm');
+  seed.fill(0);
+}
+
+function equalBytes(a, b) { return a.length === b.length && Array.from(a).every((v, i) => v === b[i]); }

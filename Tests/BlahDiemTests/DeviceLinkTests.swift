@@ -164,19 +164,22 @@ extension DeviceLinkTests {
     let nativeURL = Self.vectorDirectory.appendingPathComponent("device-link-native.json")
     if ProcessInfo.processInfo.environment["BLAH_DEVICE_LINK_GENERATE"] == "1" {
       let recipientSecret = secret
-      let deviceSecret = Array(repeating: UInt8(7), count: 32)
+      // P-384 devices, the browser's fallback where WebCrypto lacks ML-DSA-65: the web
+      // fixture imports the joining device's 48-byte scalar.
+      let deviceSecret = Array(repeating: UInt8(7), count: 48)
       let entropy = Array(repeating: UInt8(8), count: 32)
-      let signerSecret = Array(repeating: UInt8(9), count: 32)
+      let signerSecret = Array(repeating: UInt8(9), count: 48)
       let recipient = try await backend.makeEncryptionKey(.xWing, restoring: recipientSecret)
-      let device = try DevicePrivateKey(await backend.makePrivateKey(.p256, for: .device, restoring: deviceSecret))
+      let device = try DevicePrivateKey(await backend.makePrivateKey(.p384, for: .device, restoring: deviceSecret))
       let seed = try IdentitySeed(entropy: entropy)
-      let root = try await seed.identityKey(.ed25519, using: backend)
-      let signer = try DevicePrivateKey(await backend.makePrivateKey(.p256, for: .device, restoring: signerSecret))
+      let root = try await seed.identityKey(.mlDSA65, using: backend)
+      let signer = try DevicePrivateKey(await backend.makePrivateKey(.p384, for: .device, restoring: signerSecret))
       var alice = try await BasicIdentity<AnyBlahProfile>(
         .user(HostedContent(home: Fixture.home(account: 42), domains: [domain])),
         identityKey: root, deviceKey: signer, using: backend)
+      // The algorithms a web joiner verifies.
       let request = try DeviceLinkRequest(device: device.publicKey, recipient: recipient.publicKey,
-        label: "Interop desktop", verifies: [.ed25519, .p256])
+        label: "Interop desktop", verifies: [.ed25519, .p256, .mlDSA65, .p384])
       let code = try DeviceLinkCode(requestDigest: request.digest, secret: secret)
       try await alice.add(device.publicKey)
       let metadata: [UInt8] = [0xa1, 0x18, 0x63, 0x43, 0, 255, 128] // Opaque future application metadata.
@@ -195,6 +198,18 @@ extension DeviceLinkTests {
       encoder.outputFormatting = [.sortedKeys]
       try encoder.encode(vector).write(to: nativeURL)
     }
+    try await openFixtures(native: "device-link-native.json", browser: "device-link-browser.json")
+  }
+
+  /// The pair generated before X-Wing-only linking and ML-DSA-65 identities (an Ed25519
+  /// identity with P-256 devices), frozen: links made then still open.
+  @Test func legacyNativeBrowserFixtures() async throws {
+    try await openFixtures(native: "device-link-native-legacy.json",
+      browser: "device-link-browser-legacy.json")
+  }
+
+  func openFixtures(native: String, browser browserFile: String) async throws {
+    let nativeURL = Self.vectorDirectory.appendingPathComponent(native)
     let vector = try JSONDecoder().decode(InteropVector.self, from: Data(contentsOf: nativeURL))
     let request = try DeviceLinkRequest(encoding: vector.request)
     let code = try DeviceLinkCode(parameter: vector.parameter)
@@ -210,7 +225,7 @@ extension DeviceLinkTests {
     #expect(opened.seed?.entropy == vector.entropy)
     struct BrowserVector: Codable { let engine: String; let realm: String; let response: [UInt8]; let deviceOnlyResponse: [UInt8] }
     struct BrowserVectors: Codable { let vectors: [BrowserVector] }
-    let browserURL = Self.vectorDirectory.appendingPathComponent("device-link-browser.json")
+    let browserURL = Self.vectorDirectory.appendingPathComponent(browserFile)
     guard FileManager.default.fileExists(atPath: browserURL.path) else { return }
     let browsers = try JSONDecoder().decode(BrowserVectors.self, from: Data(contentsOf: browserURL))
     #expect(!browsers.vectors.isEmpty)

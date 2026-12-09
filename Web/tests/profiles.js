@@ -1,4 +1,5 @@
 import {encode, decode} from './cbor.js';
+import {signers} from './signers.js';
 
 export async function exerciseProfiles({diem, backend, check, rejects, base, alice, first, second}) {
   const bytes = value => new Uint8Array(value);
@@ -227,9 +228,10 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
       fields['com.blahim'] = {0: 6, ...application};
     });
     const key32 = new Uint8Array(32).fill(5), key65 = new Uint8Array(65).fill(6); key65[0] = 4;
+    const key97 = new Uint8Array(97).fill(7); key97[0] = 4;
     const full = {2: 'Example App', 3: 'https://app.example.org/download', 4: {0: new Uint8Array(32).fill(1), 1: dc},
       5: {0: false, 1: ['https://app.example.org/cb', 'org.example.app:/cb'],
-        2: [{0: 'ed', 1: 1, 2: key32}, {0: 'es', 1: 2, 2: key65}]},
+        2: [{0: 'ed', 1: 1, 2: key32}, {0: 'es', 1: 2, 2: key65}, {0: 'p3', 1: 7, 2: key97}]},
       6: {0: 'https://push.example.org/credentials', 1: {0: 'org.example.app', 1: 'https://push.example.org/apns',
         2: 'https://push.example.org/apns-sandbox'}, 2: {0: 'https://push.example.org/web', 1: key65}},
       7: [1, 9007199254740993n]};
@@ -242,9 +244,10 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
       application.bot.id === '01'.repeat(32) && application.bot.dc === base.dc.map(v => v.toString(16).padStart(2, '0')).join('') &&
       JSON.stringify(application.versions) === JSON.stringify(['1', '9007199254740993']), 'Application name, bot and versions');
     check(application.oauth.publicClient === false && application.oauth.redirectURIs.length === 2 &&
-      application.oauth.clientKeys.length === 2 && application.oauth.clientKeys[0].algorithm === 'EdDSA' &&
+      application.oauth.clientKeys.length === 3 && application.oauth.clientKeys[0].algorithm === 'EdDSA' &&
       equal(bytes(application.oauth.clientKeys[0].publicKey), key32) && application.oauth.clientKeys[1].algorithm === 'ES256' &&
-      application.oauth.clientKeys[1].keyID === 'es', 'Application OAuth');
+      application.oauth.clientKeys[1].keyID === 'es' && application.oauth.clientKeys[2].algorithm === 'ES384' &&
+      equal(bytes(application.oauth.clientKeys[2].publicKey), key97), 'Application OAuth: stored EdDSA and ES256, and ES384');
     check(application.push.credentialsURL === 'https://push.example.org/credentials' &&
       application.push.apns.topic === 'org.example.app' && application.push.apns.sandboxURL === 'https://push.example.org/apns-sandbox' &&
       application.push.webPush.proxyURL === 'https://push.example.org/web' &&
@@ -296,12 +299,20 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
   // DC setup data: domains (9) and Blah's map, which a DC profile signs as given.
   const dcData = encode({9: ['dc.example.org'], 'com.blahim': {0: 5, 2: [{0: 'dc.example.org', 1: 443, 2: true, 3: 1, 4: '/apiws'}],
     3: [{0: 'dc.example.org', 1: 8443, 2: true, 3: 0, 4: null}], 4: 'transport-public-key', 5: 1}});
-  const input = {data: dcData, profile: null, seed: alice.seed, device: alice.device, now: base.now};
+  // P-384 devices: equal certificate sizes for the byte-bound fixture below.
+  const p384 = async() => {
+    const pair = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-384'}, false, ['sign']);
+    return {privateKey: pair.privateKey, publicKey: bytes(await crypto.subtle.exportKey('raw', pair.publicKey))};
+  };
+  const deviceKey = device => bytes(encode({0: 'Diem/key', 1: 3, 2: 2, 3: {65: 2, 97: 7, 1952: 5}[device.publicKey.length], 4: device.publicKey}));
+  // The DC's operator: Alice's seed with a P-384 setup device.
+  const operatorDevice = await p384(), operator = signers(alice.identity, operatorDevice);
+  const input = {data: dcData, profile: null, seed: alice.seed, device: operatorDevice, now: base.now};
   const created = await diem.dcSetup(input);
   check(blah(created.profile)[0] === 5 && created.devices.length === 1, 'DC creation without a server device');
   const dcRequest = {...base, kind: 'user', domain: 'dc.example.org', dcDomain: 'dc.example.org',
     dc: fromHex(created.id), profile: created.profile};
-  const operateDC = (operation, extra = {}) => diem.identityOperation({...dcRequest, operation, ...extra}, alice);
+  const operateDC = (operation, extra = {}) => diem.identityOperation({...dcRequest, operation, ...extra}, operator);
   const account = await operateDC('inspect');
   check(account.account === '777000' && account.id === created.id, 'DC is a fixed user account');
   await operateDC('inspect', {kind: 'dc'});
@@ -310,7 +321,7 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
   const dcQuery = bytes([1, 2, 3, 4]);
   await verify(await operateDC('prove', {challengeKind: 'invocation', challenge: dcInvocation,
     approvedChallenge: dcInvocation, expiresAt: expires, keyID: String(keyID), sessionID: String(sessionID),
-    query: dcQuery}), alice, encode({0: 5, 1: 1, 2: bytes(dcInvocation), 3: 1,
+    query: dcQuery}), operator, encode({0: 5, 1: 1, 2: bytes(dcInvocation), 3: 1,
     4: new Uint8Array(await crypto.subtle.digest('SHA-512', dcQuery))}));
   const dcRenewed = await operateDC('renew', {now: base.now + 10});
   check(blah(dcRenewed.profile)[0] === 5 && dcRenewed.account === '777000', 'User renewal preserves DC kind');
@@ -330,7 +341,7 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
   for(const now of [-1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
     await rejectsWith(() => publicInfo(created.profile, now), 'Invalid profile verification request');
   }
-  for(const profile of [[], [256], [-1], [1.5], new Array(10), new Uint8Array(100001)]) {
+  for(const profile of [[], [256], [-1], [1.5], new Array(10), new Uint8Array(262_145)]) {
     await rejects(() => publicInfo(profile));
   }
   await rejectsWith(() => diem.verifyProfile(created.profile, base.now, {}), 'Invalid profile verification request');
@@ -354,7 +365,7 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
   const renewed = await diem.dcSetup({...input, profile: created.profile, now: base.now + 91 * 86400,
     profileLifetime: 45 * 86400, deviceLifetime: 120 * 86400});
   check(renewed.id === created.id && renewed.expiresAt > created.expiresAt && renewed.devices.length === 1, 'Expired DC recovery');
-  const freshDevice = await diem.deviceKeys.generate();
+  const freshDevice = await p384();
   const fresh = await diem.dcSetup({...input, device: freshDevice, profile: created.profile,
     now: base.now + 10, removeDevices: [fromHex(created.devices[0].id)]});
   check(fresh.devices.length === 1 && fresh.devices[0].id !== created.devices[0].id && fresh.id === created.id,
@@ -364,26 +375,34 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
     equal(content(fresh.profile)[6], new Uint8Array(await crypto.subtle.digest('SHA-256', decode(decode(created.profile)[4])[0]))),
     'DC revocation advances generation and preserves the revision chain');
   const full = decode(created.profile), template = decode(decode(full[3][0])[0]);
-  // One capacity fixture, rather than publishing every intermediate device count.
-  for(let count = 1; count < 128; count++) {
-    const device = await diem.deviceKeys.generate();
-    const key = bytes(encode({0: 'Diem/key', 1: 3, 2: 2, 3: 2, 4: device.publicKey}));
-    const message = bytes(encode({...template, 4: key}));
+  // One capacity fixture, rather than publishing every intermediate device count. Under an
+  // ML-DSA-65 identity Diem's 262,144-byte record bound, not the nominal 128 devices, limits
+  // a profile: it holds about 70 P-384 devices.
+  let fullProfile = encode(full);
+  for(;;) {
+    const message = bytes(encode({...template, 4: deviceKey(await p384())}));
     full[3].push(bytes(encode({0: message, 1: await alice.sign('identity', message)})));
+    const next = encode(full);
+    if(next.length > 262_144) { full[3].pop(); break; }
+    fullProfile = next;
   }
-  const fullProfile = encode(full);
+  check(full[3].length > 60 && full[3].length < 128, 'An ML-DSA-65 profile is bounded by bytes');
   await publicInfo(fullProfile);
   const atCapacity = await diem.dcSetup({...input, profile: fullProfile, device: freshDevice,
     now: base.now + 10, removeDevices: [fromHex(created.devices[0].id)]});
-  check(atCapacity.devices.length === 128 && atCapacity.devices.some(device => device.current) &&
-    !atCapacity.devices.some(device => device.id === created.devices[0].id), 'DC renewal prunes before adding at 128 devices');
+  check(atCapacity.devices.length === full[3].length && atCapacity.devices.some(device => device.current) &&
+    !atCapacity.devices.some(device => device.id === created.devices[0].id), 'DC renewal prunes before adding at the byte bound');
   check(content(atCapacity.profile)[3] === 2 && content(atCapacity.profile)[5] === 2 &&
     equal(content(atCapacity.profile)[6], content(fresh.profile)[6]), 'Capacity renewal preserves generation and revision chain');
   await publicInfo(atCapacity.profile, base.now + 10);
-  const freshID = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes(encode({0: 'Diem/key', 1: 3, 2: 2, 3: 2, 4: freshDevice.publicKey}))));
+  const freshID = new Uint8Array(await crypto.subtle.digest('SHA-256', deviceKey(freshDevice)));
   await rejectsWith(() => diem.dcSetup({...input, profile: fullProfile, device: freshDevice,
     removeDevices: [freshID]}), 'identityMismatch');
-  await rejectsWith(() => diem.dcSetup({...input, profile: fullProfile, device: freshDevice}), 'invalidEncoding');
+  // Diem bounds decoding, not signing: without pruning the profile outgrows 262,144 bytes,
+  // which every verifier refuses.
+  const overfull = await diem.dcSetup({...input, profile: fullProfile, device: freshDevice});
+  check(overfull.profile.length > 262_144, 'Renewal without pruning outgrows the record bound');
+  await rejects(() => publicInfo(overfull.profile));
   check(equal(encode(fields(renewed.profile)), dcData), 'DC fields survive renewal');
   check(renewed.expiresAt === base.now + (91 + 45) * 86400, 'Chosen DC profile lifetime');
   check(renewed.devices[0].expiresAt === base.now + (91 + 120) * 86400, 'Chosen DC certificate lifetime');

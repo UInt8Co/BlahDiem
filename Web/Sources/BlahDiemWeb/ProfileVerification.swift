@@ -15,13 +15,16 @@ import JavaScriptKit
   public let home: ProfileHomeInfo?
   /// Decoded content, present only for `application` profiles.
   public let application: ApplicationInfo?
+  /// The identity key's Diem encoding, as `seeds.identity` and `seeds.succession` expect it.
+  public let identityKey: [UInt8]
 
   public init(id: String, kind: String, generation: String, revision: String,
     notBefore: String, expiresAt: String, lapsed: Bool, domains: [String], home: ProfileHomeInfo?,
-    application: ApplicationInfo? = nil) {
+    application: ApplicationInfo? = nil, identityKey: [UInt8]) {
     self.id = id; self.kind = kind; self.generation = generation; self.revision = revision
     self.notBefore = notBefore; self.expiresAt = expiresAt; self.lapsed = lapsed
     self.domains = domains; self.home = home; self.application = application
+    self.identityKey = identityKey
   }
 }
 
@@ -44,7 +47,7 @@ import JavaScriptKit
 
 @JS public struct ApplicationClientKeyInfo {
   public let keyID: String
-  /// JWS algorithm: `EdDSA` or `ES256`.
+  /// JWS algorithm: `ES384`, or `EdDSA` or `ES256` in profiles published before them.
   public let algorithm: String
   public let publicKey: [UInt8]
 
@@ -114,7 +117,7 @@ import JavaScriptKit
         ApplicationOAuthInfo(publicClient: oauth.publicClient, redirectURIs: oauth.redirectURIs,
           clientKeys: oauth.clientKeys.map { key in
             ApplicationClientKeyInfo(keyID: key.keyID,
-              algorithm: key.algorithm == .edDSA ? "EdDSA" : "ES256", publicKey: key.rawRepresentation)
+              algorithm: clientKeyAlgorithm(key.algorithm), publicKey: key.rawRepresentation)
           })
       },
       push: content.push.map { push in
@@ -127,6 +130,16 @@ import JavaScriptKit
           })
       },
       versions: content.versions.map { $0.map(String.init) })
+  }
+}
+
+/// The JWS name of a client key's algorithm. Stored profiles still list EdDSA and ES256 keys;
+/// they display and verify, while new content takes only ES384.
+func clientKeyAlgorithm(_ algorithm: ApplicationProfile.ClientKey.Algorithm) -> String {
+  switch algorithm {
+  case .edDSA: "EdDSA"
+  case .es256: "ES256"
+  case .es384: "ES384"
   }
 }
 
@@ -176,7 +189,7 @@ import JavaScriptKit
       lapsed: !profile.validity.contains(time), domains: profile.domains.map { $0.name },
       home: profile.home.map {
         ProfileHomeInfo(dc: $0.dc.description, account: $0.account.map(String.init), epoch: String($0.epoch))
-      }, application: application)
+      }, application: application, identityKey: profile.identityKey.key.encoding)
   } catch {
     throw JSException(message: blahBridgeError(error))
   }

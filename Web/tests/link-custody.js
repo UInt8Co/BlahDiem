@@ -33,7 +33,7 @@ async function linkCustody(diem, check, rejects, absent) {
     try {
       check(Object.keys(begun.session).join() === 'destroy', 'Link handle exposes no private keys');
       const inspected = await diem.deviceLink.inspect(begun.parameter, begun.request);
-      check(decode(inspected.device)[3] === 2 && inspected.verifies.join() === '1,2', 'Joining device is P-256 and verifies both algorithms');
+      check([5, 7].includes(decode(inspected.device)[3]) && inspected.verifies.join() === '1,2,5,7', 'Joining device is ML-DSA-65 or P-384 and verifies every algorithm');
       const input = {code: begun.parameter, request: begun.request, profile, domain: base.domain};
       await rejects(() => diem.deviceLink.respond(input)); // Profile must certify the new key.
       profile = (await diem.identityOperation({...base, operation: 'addDevice', profile, device: inspected.device}, owner)).profile;
@@ -63,7 +63,7 @@ async function linkCustody(diem, check, rejects, absent) {
     } finally { begun.session.destroy(); }
   }
   const failed = await diem.deviceLink.begin('Failure is fatal');
-  await rejects(() => diem.deviceLink.open(failed.session, new Uint8Array(65537), base.dc));
+  await rejects(() => diem.deviceLink.open(failed.session, new Uint8Array(262_145), base.dc));
   await rejects(() => diem.deviceLink.open(failed.session, [], base.dc));
   failed.session.destroy();
   const cancelled = await diem.deviceLink.begin('Cancelled');

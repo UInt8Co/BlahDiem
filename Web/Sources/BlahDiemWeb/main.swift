@@ -33,8 +33,11 @@ import JavaScriptEventLoop
   /// The caller's own user profile, for a relayed invocation proof: its identity and home
   /// epoch are signed as the acting user (statement version 2).
   public let actorProfile: [UInt8]?
+  /// For `prove`: the connected DC's current profile. When it carries the DC's succession
+  /// (key 6), a home naming the DC's predecessor proves for it until the legacy cutoff.
+  public let dcProfile: [UInt8]?
 
-  public init(operation: String, domain: String, profile: [UInt8], now: Double, dc: [UInt8], dcDomain: String, generation: String, profileLifetime: Double, deviceLifetime: Double, account: String?, device: [UInt8]?, challenge: [UInt8]?, query: [UInt8]?, keyID: String?, sessionID: String?, expiresAt: Double?, kind: String, challengeKind: String?, approvedChallenge: [UInt8]?, domains: [String]? = nil, fields: [UInt8]? = nil, actorProfile: [UInt8]? = nil) {
+  public init(operation: String, domain: String, profile: [UInt8], now: Double, dc: [UInt8], dcDomain: String, generation: String, profileLifetime: Double, deviceLifetime: Double, account: String?, device: [UInt8]?, challenge: [UInt8]?, query: [UInt8]?, keyID: String?, sessionID: String?, expiresAt: Double?, kind: String, challengeKind: String?, approvedChallenge: [UInt8]?, domains: [String]? = nil, fields: [UInt8]? = nil, actorProfile: [UInt8]? = nil, dcProfile: [UInt8]? = nil) {
     self.operation = operation
     self.domain = domain
     self.profile = profile
@@ -57,6 +60,7 @@ import JavaScriptEventLoop
     self.domains = domains
     self.fields = fields
     self.actorProfile = actorProfile
+    self.dcProfile = dcProfile
   }
 }
 
@@ -113,15 +117,35 @@ JavaScriptEventLoop.installGlobalExecutor()
       // Only an invocation proof names an acting user.
       guard input.actorProfile == nil || (input.operation == "prove" && input.challengeKind == "invocation")
       else { throw BlahError.invalidChallenge }
+      guard input.dcProfile == nil || input.operation == "prove" else { throw BlahError.invalidProfile }
       let backend = BrowserBackend(now: now, crypto: crypto)
-      let deviceKey = try await DevicePrivateKey(backend.makePrivateKey(.p256, for: .device))
+      // The crypto object's keys, held in JavaScript, name their algorithms by length: new
+      // identities are ML-DSA-65 and devices ML-DSA-65 or P-384, while a restored legacy
+      // identity or stored P-256 device still signs (`restoring: nil` uses the key as held,
+      // where the generating overload refuses legacy algorithms); proofs end at the cutoff.
+      let deviceKey = try await DevicePrivateKey(
+        backend.makePrivateKey(backend.signingAlgorithm(role: "device"), for: .device, restoring: nil))
       let identityKey = input.operation != "prove" && !bytes(crypto.publicKey!("identity")).isEmpty
-        ? try await IdentityPrivateKey(backend.makePrivateKey(.ed25519, for: .identity)) : nil
+        ? try await IdentityPrivateKey(
+          backend.makePrivateKey(backend.signingAlgorithm(role: "identity"), for: .identity, restoring: nil)) : nil
       let dc = try Digest(bytes: input.dc)
       let domain = input.domain
       let kind = input.kind
       var identity: BasicIdentity<AnyBlahProfile>
-      if input.operation == "create" {
+      if input.operation == "succeed" {
+        // The successor's first profile: the verified predecessor's kind, domains, home epoch
+        // and account, homed at `dc` (the home DC's current ID) and naming the predecessor.
+        // Only an Ed25519 identity is succeeded, by an ML-DSA-65 one; the home DC accepts it.
+        let predecessor = try await AnyBlahProfile(verifying: input.profile, using: backend)
+        guard let identityKey else { throw DiemError.identityKeyRequired }
+        guard predecessor.identityKey.key.algorithm == .ed25519,
+          identityKey.publicKey.key.algorithm == .mlDSA65,
+          !deviceKey.publicKey.key.algorithm.isLegacy
+        else { throw BlahError.invalidProfile }
+        identity = try await BasicIdentity(AnyBlahProfile.Content(succeeding: predecessor, homeDC: dc),
+          identityKey: identityKey, deviceKey: deviceKey,
+          profileLifetime: profileLifetime, deviceLifetime: deviceLifetime, using: backend)
+      } else if input.operation == "create" {
         var created: HostedProfile
         if let fields = input.fields {
           // Exactly the caller's content, whatever its home epoch and account; only the
@@ -184,12 +208,21 @@ JavaScriptEventLoop.installGlobalExecutor()
       case "addDevice":
         try await identity.add(DevicePublicKey(PublicKey(encoding: input.device ?? [])))
       case "prove":
+        // The connected DC's own succession, when it has re-keyed since this home was named.
+        var dcSuccession: DCSuccession?
+        if let encoding = input.dcProfile {
+          let dcProfile = try DCProfile(encoding: encoding)
+          guard dcProfile.id == dc else { throw BlahError.wrongHome }
+          dcSuccession = try await dcProfile.verifiedSuccession(using: backend)
+        }
         let relayedInvocation =
           input.challengeKind == "invocation" && identity.profile.allowsRelayedInvocation
-        guard atHome || relayedInvocation else { throw BlahError.wrongHome }
+        let homeFollowed = atHome || dcSuccession?.homes(home.dc, at: dc, time: backend.now) == true
+        guard homeFollowed || relayedInvocation
+        else { throw BlahError.wrongHome }
         proof = try await proveChallenge(input, identity: identity, home: home, connectedDC: dc,
-          backend: backend)
-      case "create", "inspect": break
+          dcSuccession: dcSuccession, backend: backend)
+      case "create", "succeed", "inspect": break
       default: throw BlahError.invalidProfile
       }
       // An identity hosted elsewhere has no namespace at `dc`.
@@ -230,5 +263,6 @@ func blahBridgeError(_ error: any Error) -> String {
   case .challengeExpired: return "challengeExpired"
   case .wrongNamespace: return "wrongNamespace"
   case .invalidDeviceLink: return "invalidDeviceLink"
+  case .legacyAlgorithm: return "legacyAlgorithm"
   }
 }

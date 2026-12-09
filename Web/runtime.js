@@ -3,14 +3,14 @@
 // checkout; Blah adds its operations and its device-link protocol.
 import {init} from './.build-embedded/plugins/PackageToJS/outputs/Package/index.js';
 import {diemClient} from './.build-embedded/checkouts/diem/Web/client.js';
-import {bytes, validTime} from './.build-embedded/checkouts/diem/Web/bytes.js';
+import {bytes, idBytes, validTime} from './.build-embedded/checkouts/diem/Web/bytes.js';
 import {signingBackend} from './.build-embedded/checkouts/diem/Web/crypto-support.js';
 import {blahLinkProtocol} from './device-link-protocol.js';
 
-const operations = new Set(['create', 'enroll', 'inspect', 'renew', 'account', 'home', 'domains', 'addDevice', 'removeDevice', 'prove']);
+const operations = new Set(['create', 'enroll', 'inspect', 'renew', 'account', 'home', 'domains', 'addDevice', 'removeDevice', 'prove', 'succeed']);
 const kinds = new Set(['user', 'channel', 'community', 'bot', 'stickerSet', 'dc']);
 const challengeKinds = new Set(['invocation', 'login', 'oauthConsent', 'accountLink', 'dcAdmin']);
-const optional = ['account', 'device', 'challenge', 'query', 'keyID', 'sessionID', 'expiresAt', 'challengeKind', 'approvedChallenge', 'domains', 'fields', 'actorProfile'];
+const optional = ['account', 'device', 'challenge', 'query', 'keyID', 'sessionID', 'expiresAt', 'challengeKind', 'approvedChallenge', 'domains', 'fields', 'actorProfile', 'dcProfile'];
 
 function backend(crypto) {
   for(const name of ['random', 'publicKey', 'sign', 'verify']) {
@@ -33,10 +33,11 @@ export async function createDiem(wasmURL = new URL('./diem.wasm', import.meta.ur
       const request = {...input, profileLifetime: input.profileLifetime ?? 180 * 86400,
         deviceLifetime: input.deviceLifetime ?? 180 * 86400};
       for(const name of optional) request[name] ??= null;
-      for(const name of ['dc', 'profile', 'device', 'challenge', 'query', 'approvedChallenge', 'fields', 'actorProfile']) {
+      for(const name of ['dc', 'profile', 'device', 'challenge', 'query', 'approvedChallenge', 'fields', 'actorProfile', 'dcProfile']) {
         if(request[name] === null && optional.includes(name)) continue;
-        // A DC administration challenge can carry a 128 KiB document.
-        request[name] = bytes(request[name], name, name === 'challenge' || name === 'approvedChallenge' ? 140_000 : 100_000);
+        // A DC administration challenge can carry a 128 KiB document; profiles, their fields
+        // and queries take Diem's record limit.
+        request[name] = bytes(request[name], name, name === 'challenge' || name === 'approvedChallenge' ? 140_000 : undefined);
       }
       if(request.dc.length !== 32) throw new TypeError('Invalid home identity');
       for(const name of ['keyID', 'sessionID', 'account']) {
@@ -59,14 +60,23 @@ export async function createDiem(wasmURL = new URL('./diem.wasm', import.meta.ur
       return exports.identityOperation(request, backend(crypto));
     },
     async dcSetup(input) {
-      if(!validTime(input?.now)) throw new TypeError('Invalid DC setup time');
-      const identity = await diem.seeds.identity(input.seed);
-      return exports.dcSetup({data: bytes(input.data, 'data'),
-        profile: input.profile == null ? null : bytes(input.profile, 'profile'), now: input.now,
-        profileLifetime: input.profileLifetime ?? 90 * 86400,
-        deviceLifetime: input.deviceLifetime ?? 90 * 86400,
-        removeDevices: (input.removeDevices ?? []).map(value => bytes(value, 'device ID', 32))},
-        signingBackend(identity, input.device));
+      if(!validTime(input?.now) || (input.succeed != null && typeof input.succeed !== 'boolean') ||
+        (input.succeed && input.profile == null)) throw new TypeError('Invalid DC setup request');
+      const profile = input.profile == null ? null : bytes(input.profile, 'profile');
+      // An existing DC keeps the identity its seed restores (Ed25519 or ML-DSA-65) until it
+      // succeeds to the seed's ML-DSA-65 identity; a new one is ML-DSA-65.
+      const existing = profile && (await exports.verifyProfile(profile, input.now, {verify: diem.verify})).identityKey;
+      let identity, succession = null;
+      if(input.succeed) ({record: succession, successor: identity} = await diem.seeds.succession(input.seed, existing));
+      else identity = await diem.seeds.identity(input.seed, existing || undefined);
+      try {
+        return await exports.dcSetup({data: bytes(input.data, 'data'), profile, now: input.now,
+          profileLifetime: input.profileLifetime ?? 90 * 86400,
+          deviceLifetime: input.deviceLifetime ?? 90 * 86400,
+          removeDevices: (input.removeDevices ?? []).map(value => bytes(value, 'device ID', 32)),
+          succession: succession && Array.from(succession)},
+          signingBackend(identity, input.device));
+      } finally { identity.signer.destroy?.(); }
     },
     async verifyProfile(encoding, now, crypto) {
       if(!validTime(now) || typeof crypto?.verify !== 'function') {
@@ -74,11 +84,12 @@ export async function createDiem(wasmURL = new URL('./diem.wasm', import.meta.ur
       }
       return exports.verifyProfile(bytes(encoding, 'profile'), now, crypto);
     },
-    async verifyDCProfile(domain, encoding, now, crypto) {
+    async verifyDCProfile(domain, encoding, now, crypto, pinned) {
       if(typeof domain !== 'string' || domain.length > 253 || !validTime(now) || typeof crypto?.verify !== 'function') {
         throw new TypeError('Invalid DC discovery request');
       }
-      return exports.verifyDCProfile(domain, bytes(encoding, 'profile'), now, crypto);
+      return exports.verifyDCProfile(domain, bytes(encoding, 'profile'), now, crypto,
+        pinned == null ? null : idBytes(pinned, 'pinned DC identity'));
     },
     applicationWirePair(source) {
       const id = typeof source === 'string' ? source : source?.kind === 'application' ? source.id : null;

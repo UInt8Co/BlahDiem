@@ -4,7 +4,7 @@ The WASM library runs BlahDiem's canonical profile and proof rules in windows,
 dedicated workers and shared workers. It is Diem's web runtime with Blah's operations
 added: one WASM links Diem's `DiemWeb` library and Blah's BridgeJS executable, and one
 JavaScript bundle spreads Diem's client (`seeds`, `deviceKeys`, `hosting`, `deviceLink`)
-and adds Blah's. [Diem's web README](https://github.com/UInt8Co/diem/blob/main/Web/README.md) is the contract for that generic API:
+and adds Blah's (Diem's `legacyCutoff`, `verify` and `verifyIdentitySuccession` come with it). [Diem's web README](https://github.com/UInt8Co/diem/blob/main/Web/README.md) is the contract for that generic API:
 profile hosting, recovery words and seed custody, device keys, the device-link machinery
 and its Content Security Policy. This page covers only what Blah adds or changes.
 Applications own encrypted seed storage, platform key persistence, publication and user
@@ -24,10 +24,17 @@ const result = await diem.identityOperation(request, cryptoBackend);
 Bytes are arrays of integers from 0 to 255; the adapter also accepts `Uint8Array`.
 64-bit identifiers use decimal strings. Operation times use safe integer Unix seconds.
 Each asynchronous operation retains its own crypto backend.
+The crypto object's keys name their algorithms by length, as in Diem: new identities are
+ML-DSA-65 (`seeds.identity`) and new devices ML-DSA-65 or P-384 (`deviceKeys.generate`). A
+legacy Ed25519 identity restored from its seed, or a stored P-256 device, still signs until
+the [legacy cutoff](#legacy-cutoff).
+Operations reject with an `Error` whose message is a `BlahError` case name (`invalidProfile`,
+`invalidName`, `wrongHome`, `invalidChallenge`, `challengeExpired`, `wrongNamespace`,
+`invalidDeviceLink`, `legacyAlgorithm`) or else Diem's code.
 
 - `identityOperation` manages hosted `user`, `channel`, `community`, `bot` and
   `stickerSet` identities. Specify `kind` and an operation: `create`, `enroll`, `inspect`, `renew`,
-  `account`, `home`, `domains`, `addDevice`, `removeDevice` or `prove`. Native profile rules validate
+  `account`, `home`, `domains`, `addDevice`, `removeDevice`, `prove` or `succeed`. Native profile rules validate
   names, account numbers, homes and devices. `profileLifetime` and `deviceLifetime`
   are positive integer seconds, defaulting to 180 days. Profile lifetime must not
   exceed device lifetime. Results include ordered profile domains and profile/device validity intervals;
@@ -56,6 +63,14 @@ An existing DC profile is also accepted as a `user` (or `dc`) identity for inspe
 device management, renewal and proofs. It remains a DC profile, permanently hosted by
 itself as account 777000. DC creation uses `dcSetup`; changing its account or home is refused.
 
+`succeed` signs the first profile of the identity that succeeds a legacy one (see
+[Replacing a legacy identity](#replacing-a-legacy-identity)): `profile` is the predecessor's
+verified profile and the crypto object holds the successor, the seed's ML-DSA-65 identity
+(from `seeds.succession`) with a new ML-DSA-65 or P-384 device. The result keeps the kind,
+domains, home epoch and account, is homed at `dc` (the home DC's current ID) and names the
+predecessor at key 2 of Blah's map, which later revisions keep. Any other predecessor or
+successor algorithm, or a DC or application profile, is `invalidProfile`.
+
 - `dcSetup` creates a DC identity or renews an existing one. `data` holds the DC
   profile fields as a canonical CBOR map, as signed in the Diem profile content: the
   discovery domains at key 9 and Blah's map at `"com.blahim"`:
@@ -67,17 +82,28 @@ itself as account 777000. DC creation uses `dcSetup`; changing its account or ho
   The operator certificate's `notBefore` and `expiresAt` are in
   `devices.find(device => device.current)`. No server device is created or certified.
   Pass `seed` (32 entropy bytes) and `device` from `deviceKeys.generate()`.
-  Omit `profile` to create, or pass the existing profile to renew. Renewal enrolls the
+  Omit `profile` to create, or pass the existing profile to renew. A new DC is the seed's
+  ML-DSA-65 identity; an existing one renews with the identity its seed restores (a legacy
+  DC stays Ed25519 until it succeeds). With `succeed: true` and the existing profile,
+  `dcSetup` instead returns the successor DC's first profile: the seed's ML-DSA-65 identity,
+  carrying the `seeds.succession` record at key 6 of Blah's map and certifying only `device`.
+  Renewals of the successor keep that record unchanged; a second succession is refused. Renewal enrolls the
   provided fresh device and optionally prunes the device IDs in `removeDevices`.
   Only the public signed profile is uploaded. The ephemeral setup device is forgotten
   after publication; subsequent renewal derives the identity from recovery words.
   `profileLifetime` and `deviceLifetime` are positive integer seconds, both defaulting
   to 90 days. The requested profile lifetime must not exceed the certificate lifetime.
-- `verifyDCProfile` verifies a public DC profile’s certificates, signature, validity,
-  advertised discovery domain and required database generation without a signer.
-  It returns the identity, profile version/digest, exact client endpoints and transport
-  public key. The caller owns HTTPS fetching, transport selection, identity pinning and
-  persistent version floors; this operation only requires the `verify` crypto callback.
+- `verifyDCProfile(domain, encoding, now, crypto, pinned?)` verifies a public DC profile’s
+  certificates, signature, validity, advertised discovery domain and required database
+  generation without a signer, and adopts it as an authority: from the legacy cutoff a DC
+  whose identity key or content signer is legacy is refused (`legacyAlgorithm`). Pass the
+  pinned DC identity ID (lowercase hex) once one is pinned: the profile must be that
+  identity, or its successor whose verified record (key 6) names the pinned ID as its
+  predecessor (else `wrongHome`). A recorded succession is followed also after the cutoff.
+  It returns the identity, profile version/digest, exact client endpoints, transport
+  public key, `pin` (the ID to pin from now on) and `predecessor` (the ID the DC succeeded,
+  or null). The caller owns HTTPS fetching, transport selection, persisting the pin and
+  version floors; this operation only requires the `verify` crypto callback.
 - `verifyProfile(encoding, now, crypto)` verifies a stored public `user`, `channel`,
   `community`, `bot`, `stickerSet`, `dc` or `application` profile without domain binding or private keys; only
   `crypto.verify` is required. Diem validates the record, every device certificate
@@ -88,14 +114,17 @@ itself as account 777000. DC creation uses `dcSetup`; changing its account or ho
   code (for example `invalidSignature` or `invalidProfile`).
   The returned `ProfileInfo` contains `id` (lowercase hex), `kind`, `generation`,
   `revision`, `notBefore`, `expiresAt`, `lapsed`, ordered `domains`, and nullable
-  `home: {dc, account, epoch}`. Home `dc` is the DC identity/federation key ID in hex;
+  `home: {dc, account, epoch}`, and `identityKey`, the identity key's Diem encoding (pass it
+  to `seeds.identity` or `seeds.succession`). Home `dc` is the DC identity/federation key ID in hex;
   `account` is null until allocated. All returned integers are decimal strings.
   `lapsed` is true when `now < notBefore` or `now >= expiresAt`; such profiles still
   verify because the server returns its latest stored profile even after expiry.
   A DC's home is itself, account `777000`, epoch `1`. Hosted profiles may have no home.
   `application` is non-null only for application profiles and holds their decoded
   content (name, download URL, bot, OAuth client data, push proxies and version
-  boundaries); see `ApplicationInfo` in `diem.d.ts`.
+  boundaries); see `ApplicationInfo` in `diem.d.ts`. OAuth client keys are `ES384`; stored
+  profiles may still list `EdDSA` and `ES256` keys, which display but new content refuses.
+  Profile verification applies no cutoff: legacy profiles keep verifying for display.
   This is a stateless check: callers bind the result to the expected identity and
   retain monotonic generation/revision floors. Listed domains are signed claims,
   not proof of current domain control; `lapsed` describes the profile window only.
@@ -122,6 +151,22 @@ Without it a relayed proof is version 1, which Blah DCs refuse for relayed calls
 the identity's home `actorProfile` is ignored and version 1 is signed; with any other
 operation or challenge kind it is refused (`invalidChallenge`). Proofs need only the device signer; identity keys certify
 and manage devices. Invalid requests reject without replacing another call's signer.
+A home may still name the DC's former ID after the DC has succeeded: pass the connected
+DC's current profile as `dcProfile`, with `dc` its new ID, and a home naming its
+predecessor answers its challenges until the legacy cutoff (`wrongHome` from then on).
+From the cutoff, `prove` refuses a legacy identity key, content signer or device
+(`legacyAlgorithm`) before signing.
+
+## Legacy cutoff
+
+`diem.legacyCutoff` is 1798761600 (2027-01-01T00:00:00Z), Diem's `LegacyCutoff.time`: protocol,
+not configuration. From then on Blah refuses Ed25519 and P-256 keys (`legacyAlgorithm`) for
+every profile kind wherever they would act: signing a proof, adopting a DC
+(`verifyDCProfile`), and accepting a succession whose predecessor is legacy. Stored records
+still verify: `verifyProfile`, Diem's `verifyIdentitySuccession` and opening device links
+behave as before, so legacy accounts and their history still display, and a DC succession
+recorded before the cutoff is followed after it. A legacy application profile gets no
+successor.
 
 ## Recovery
 
@@ -131,6 +176,27 @@ current trusted profile, checks it with `verifyProfile`, derives
 `identityOperation` with `operation:'enroll'`. Enrollment verifies the existing profile
 and identity, preserves its devices and signed revision chain, and certifies the fresh
 device. Persist custody and publish the returned revision before proving login.
+
+Recovery of a legacy identity restores Ed25519 from the same words: pass the
+`identityKey` that `verifyProfile` returns.
+
+### Replacing a legacy identity
+
+Before the cutoff, a hosted identity moves from its seed's Ed25519 identity to its ML-DSA-65
+one, in this order:
+
+1. `const {record, successor} = await diem.seeds.succession(entropy, info.identityKey)`.
+2. `identityOperation` with `operation:'succeed'`, the predecessor's `profile`, `dc` the
+   home DC's current ID, and a crypto object for `successor` and a new device. Persist the
+   result.
+3. `diem.hosting.transfer(domain, successorProfile, record)`: the host moves the
+   predecessor's names to the successor (it refuses a legacy predecessor from the cutoff).
+4. Sign the home DC's invocation proof with the successor, which the DC accepts on the
+   predecessor's session (the DC's own checks are `IdentitySuccession.accept` in
+   `DeviceAuthority.md`).
+
+A DC succeeds with `dcSetup`'s `succeed: true`, then publishes the successor profile on its
+discovery domain; clients follow it through `verifyDCProfile`'s `pinned`.
 
 To claim names, sign them with `identityOperation`'s `create` or `domains`, persist that
 revision, then publish it with Diem's `hosting.publish`.
@@ -152,6 +218,9 @@ const opened = await diem.deviceLink.open(session, response, expectedDC);
 //           seed?: Uint8Array, metadata?: Uint8Array}
 ```
 
+The joining device is ML-DSA-65 or P-384 and its recipient X-Wing, as in Diem; it verifies
+Ed25519, P-256, ML-DSA-65 and P-384. Responses take Diem's limits (262,144 bytes; the grant's
+profile 260,992).
 Seed transfer is opt-in; the approval toggle defaults off. Metadata is opaque application
 bytes, at most 16 KiB, allowed only with seed transfer; it travels as bytes in the grant's
 `com.blahim` field. The grant's profile must be a user with an allocated account whose
@@ -249,14 +318,17 @@ override applies to each requested browser; select one engine when overriding).
 Build output is in `Web/dist/`. The build pins dependencies, generates BridgeJS
 bindings, minimizes the Embedded Swift binary and enforces artifact size limits.
 Tests run Blah's operations in Window, DedicatedWorker and SharedWorker under Chromium
-and WebKit: identity operations, profile and challenge rules, DC setup and discovery,
+and WebKit: identity operations, profile and challenge rules, DC setup, discovery and succession, the legacy cutoff,
 recovery, and Blah device links, including native/browser HPKE interoperability
 (`tests/device-link-native.json`, and `tests/device-link-browser.json`, which the root
 package's `swift test` opens natively). After a wire change, regenerate the native fixture
 from the repository root with `BLAH_DEVICE_LINK_GENERATE=1 swift test --filter nativeBrowserFixtures`;
 its request is deterministic, matching what the browser makes under the fixed random
 draws of `tests/device-link-fixture-crypto.js`. Then rebuild and regenerate the browser
-fixture with `BLAH_DEVICE_LINK_GENERATE=1 node tests/device-link-runner.mjs chromium webkit`.
+fixture with `BLAH_DEVICE_LINK_GENERATE=1 node test.mjs chromium webkit`. The fixtures use an
+ML-DSA-65 identity and fixed P-384 devices. `tests/device-link-native-legacy.json` and
+`tests/device-link-browser-legacy.json` are the frozen pair from before X-Wing-only linking
+(an Ed25519 identity with P-256 devices), which the root package still opens.
 Diem's web tests cover the generic runtime.
 The [release workflow](../.github/workflows/web-release.yml) owns CI tool installation,
 testing and packaging.

@@ -119,12 +119,15 @@ import JavaScriptKit
 
 func proveChallenge(
   _ input: IdentityRequest, identity: BasicIdentity<AnyBlahProfile>, home: Home,
-  connectedDC: Digest, backend: BrowserBackend
+  connectedDC: Digest, dcSuccession: DCSuccession?, backend: BrowserBackend
 ) async throws -> [UInt8] {
   let encoding = input.challenge ?? []
   let kind = input.challengeKind ?? ""
   let info = try inspectChallenge(kind: kind, encoding: encoding)
-  let expectedDC = (kind == "invocation" && identity.profile.allowsRelayedInvocation)
+  // A home naming the connected DC's predecessor answers that DC's challenges until the
+  // legacy cutoff, when its succession is given.
+  let followed = dcSuccession?.homes(home.dc, at: connectedDC, time: backend.now) == true
+  let expectedDC = (followed || (kind == "invocation" && identity.profile.allowsRelayedInvocation))
     ? connectedDC : home.dc
   guard home.isActive(at: identity.backend.now), info.dc == expectedDC.bytes,
     info.dcDomain == nil || info.dcDomain == input.dcDomain,
@@ -141,9 +144,10 @@ func proveChallenge(
   case "invocation":
     guard info.domain == input.domain, let query = input.query else { throw BlahError.invalidChallenge }
     let challenge = try InvocationChallenge(encoding: encoding)
-    if home.dc == connectedDC {
+    if home.dc == connectedDC || followed {
       // The issuing DC numbers the query itself; the caller's own profile adds nothing.
-      return try await identity.prove(InvocationStatement(challenge: challenge, payload: query)).encoding
+      return try await identity.prove(InvocationStatement(challenge: challenge, payload: query),
+        following: dcSuccession).encoding
     }
     // A relayed call: bind the caller's user, homed at the connected DC, when given.
     var binding: InvocationStatement.UserBinding?
@@ -153,10 +157,14 @@ func proveChallenge(
     return try await identity.prove(
       InvocationStatement(challenge: challenge, payload: query, binding: binding), viaRelayDC: connectedDC
     ).encoding
-  case "login": return try await identity.prove(LoginChallenge(encoding: encoding)).encoding
-  case "oauthConsent": return try await identity.prove(OAuthConsentChallenge(encoding: encoding)).encoding
-  case "accountLink": return try await identity.prove(AccountLinkChallenge(encoding: encoding)).encoding
-  case "dcAdmin": return try await identity.prove(DCAdminChallenge(encoding: encoding)).encoding
+  case "login":
+    return try await identity.prove(LoginChallenge(encoding: encoding), following: dcSuccession).encoding
+  case "oauthConsent":
+    return try await identity.prove(OAuthConsentChallenge(encoding: encoding), following: dcSuccession).encoding
+  case "accountLink":
+    return try await identity.prove(AccountLinkChallenge(encoding: encoding), following: dcSuccession).encoding
+  case "dcAdmin":
+    return try await identity.prove(DCAdminChallenge(encoding: encoding), following: dcSuccession).encoding
   default: throw BlahError.invalidChallenge
   }
 }

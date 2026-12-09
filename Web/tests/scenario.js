@@ -4,6 +4,7 @@ import {createDiem} from '../dist/diem.js';
 import {exerciseProfiles} from './profiles.js';
 import {backend as makeBackend, signers, normalizeP256, twinP256} from './signers.js';
 import {exerciseLinkCustody} from './link-custody.js';
+import {exerciseSuccession} from './succession.js';
 
 // Blah's operations in its runtime. Diem's web tests cover seeds, custody, hosting and
 // generic device linking; these check Blah's use of them through this one WASM.
@@ -116,6 +117,7 @@ export async function run({engine, realm}) {
   await exerciseProfiles({diem, backend, check, rejects, base, alice, first, second});
   await exerciseKinds({diem, check, base, alice});
   await exerciseRecovery({diem, check, rejects, base, absent});
+  await exerciseSuccession({diem, check, rejects});
   await exerciseLinkCustody(diem, check, rejects, absent);
   check(!('blahCall' in globalThis) && !('blahCrypto' in globalThis), 'Global bridge callbacks leaked');
   absent(alice.seed); absent(bob.seed);
@@ -149,7 +151,7 @@ async function exerciseRecovery({diem, check, rejects, base, absent}) {
   const next = await diem.deviceKeys.generate();
   const recovered = signers(await diem.seeds.identity(diem.seeds.restore(generated.words.join(' ')), identity.publicKey), next);
   const enrolled = await diem.identityOperation({...base, operation: 'enroll', profile: created.profile}, recovered);
-  check(enrolled.id === created.id && enrolled.devices.length === 2 && enrolled.devices.some(x => x.current), 'Recovery enrolls a fresh P-256 device');
+  check(enrolled.id === created.id && enrolled.devices.length === 2 && enrolled.devices.some(x => x.current), 'Recovery enrolls a fresh device');
   await rejects(() => diem.identityOperation({...base, operation: 'enroll', profile: created.profile}, signers(undefined, next)));
   const recoveredLate = await diem.identityOperation({...base, operation: 'enroll',
     profile: created.profile, now: base.now + 200 * 86400}, recovered);

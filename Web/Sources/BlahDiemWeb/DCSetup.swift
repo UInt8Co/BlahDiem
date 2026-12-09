@@ -9,15 +9,20 @@ import JavaScriptKit
   public let profileLifetime: Double
   public let deviceLifetime: Double
   public let removeDevices: [[UInt8]]
+  /// The encoded identity succession from `profile`'s identity to the crypto object's: the
+  /// result is the successor DC's first profile, carrying the record at key 6.
+  public let succession: [UInt8]?
 
   public init(data: [UInt8], profile: [UInt8]?, now: Double,
-    profileLifetime: Double, deviceLifetime: Double, removeDevices: [[UInt8]]) {
+    profileLifetime: Double, deviceLifetime: Double, removeDevices: [[UInt8]],
+    succession: [UInt8]? = nil) {
     self.data = data
     self.profile = profile
     self.now = now
     self.profileLifetime = profileLifetime
     self.deviceLifetime = deviceLifetime
     self.removeDevices = removeDevices
+    self.succession = succession
   }
 }
 
@@ -45,15 +50,35 @@ import JavaScriptKit
       throw BlahError.invalidProfile
     }
     let backend = BrowserBackend(now: now, crypto: crypto)
-    guard case .dc(let content) = try AnyBlahProfile.Content(fields: ProfileFields(encoding: input.data))
+    guard case .dc(var content) = try AnyBlahProfile.Content(fields: ProfileFields(encoding: input.data))
     else { throw BlahError.invalidProfile }
-    let identityKey = try await IdentityPrivateKey(backend.makePrivateKey(.ed25519, for: .identity))
-    let deviceKey = try await DevicePrivateKey(backend.makePrivateKey(.p256, for: .device))
+    // The keys' lengths name their algorithms: a new DC is ML-DSA-65, and an existing one
+    // renews with the identity its seed restores until it succeeds.
+    let identityKey = try await IdentityPrivateKey(
+      backend.makePrivateKey(backend.signingAlgorithm(role: "identity"), for: .identity, restoring: nil))
+    let deviceKey = try await DevicePrivateKey(
+      backend.makePrivateKey(backend.signingAlgorithm(role: "device"), for: .device, restoring: nil))
     let removals = try Set(input.removeDevices.map { try Digest(bytes: $0) })
     guard !removals.contains(deviceKey.publicKey.id) else { throw DiemError.identityMismatch }
     let identity: BasicIdentity<DCProfile>
-    if let profile = input.profile {
+    if let encoding = input.succession {
+      // The successor's first profile: a new identity whose record names the old one.
+      guard let profile = input.profile, removals.isEmpty, content.succession == nil,
+        !deviceKey.publicKey.key.algorithm.isLegacy
+      else { throw BlahError.invalidProfile }
       let old = try DCProfile(encoding: profile)
+      let succession = try await IdentitySuccession(verifying: encoding, using: backend)
+      guard succession.predecessor == old.identityKey, succession.successor == identityKey.publicKey
+      else { throw DiemError.identityMismatch }
+      content.succession = succession
+      identity = try await BasicIdentity(content, identityKey: identityKey, deviceKey: deviceKey,
+        profileLifetime: profileLifetime, deviceLifetime: deviceLifetime, using: backend)
+    } else if let profile = input.profile {
+      let old = try DCProfile(encoding: profile)
+      // A successor keeps its record (key 6) unchanged on every revision.
+      guard content.succession == nil || content.succession == old.content.succession
+      else { throw BlahError.invalidProfile }
+      content.succession = old.content.succession
       identity = try await BasicIdentity.enrolling(deviceKey, in: old, identityKey: identityKey,
         removing: removals, publishing: content,
         profileLifetime: profileLifetime, deviceLifetime: deviceLifetime, using: backend)

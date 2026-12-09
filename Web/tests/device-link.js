@@ -1,7 +1,7 @@
 import {createDiem} from '../dist/diem.js';
 import {decode} from './cbor.js';
 import {installFixtureCrypto} from './device-link-fixture-crypto.js';
-import {verify, normalizeP256} from './signers.js';
+import {verify, normalizeP384} from './signers.js';
 
 const check = (condition, message) => { if(!condition) throw new Error(message); };
 const equal = (actual, expected, message) => check(JSON.stringify(Array.from(actual)) === JSON.stringify(Array.from(expected)), message);
@@ -38,7 +38,7 @@ export async function run() {
   try {
     const inspected = await diem.deviceLink.inspect(vector.parameter, bytes(vector.request));
     equal(inspected.device, decode(vector.request)[2], 'O inspects the exact device');
-    equal(inspected.verifies, [1, 2], 'O sees verification algorithms');
+    equal(inspected.verifies, [1, 2, 5, 7], 'O sees verification algorithms');
     check(inspected.label === 'Interop desktop', 'O sees requested label');
     for(const [response, transfers] of [[vector.response, true], [vector.deviceOnlyResponse, false]]) {
       const begun = await nativeRecipientSession(diem, vector);
@@ -51,9 +51,9 @@ export async function run() {
           equal(opened.seed, vector.entropy, 'Root entropy transferred');
         } else check(opened.metadata === undefined, 'Device-only grant has no metadata');
         check(opened.device.privateKey.extractable === false, 'No extractable device secret returned');
-        equal(opened.device.publicKey, decode(decode(vector.request)[2])[4], 'Returned P-256 device matches request');
-        const signature = normalizeP256(await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-256'}, opened.device.privateKey, bytes([1, 2, 3])));
-        check(signature.length === 64 && await verify(opened.device.publicKey, [1, 2, 3], signature), 'Native/browser P-256 signer agrees');
+        equal(opened.device.publicKey, decode(decode(vector.request)[2])[4], 'Returned P-384 device matches request');
+        const signature = normalizeP384(await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-384'}, opened.device.privateKey, bytes([1, 2, 3])));
+        check(signature.length === 96 && await verify(opened.device.publicKey, [1, 2, 3], signature), 'Native/browser P-384 signer agrees');
         for(const format of ['raw', 'pkcs8', 'jwk']) await rejects(() => crypto.subtle.exportKey(format, opened.device.privateKey), 'Device cannot export');
       } finally { begun.session.destroy?.(); }
     }

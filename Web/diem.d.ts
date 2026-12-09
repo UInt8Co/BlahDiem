@@ -2,16 +2,24 @@
 // Blah's operations. Generic declarations are Diem's; see its Web/README.md.
 import type {IdentityRequest, IdentityResult, DCSetupRequest, DCSetupResult, DCDiscoveryResult, ChallengeInfo} from './bridge-js';
 import type {CryptoBackend, DeviceKey, DeviceLink, DeviceLinkOpened as BaseDeviceLinkOpened,
-  Hosting, Seeds} from './diem-web';
+  Hosting, Seeds, IdentitySuccessionInfo} from './diem-web';
 export type {IdentityRequest, IdentityResult, DeviceInfo, DCSetupRequest, DCSetupResult, DCDiscoveryResult, ChallengeInfo} from './bridge-js';
 export type {CryptoBackend, DeviceKey, SeedIdentity, DeviceLinkSession, DeviceLinkInspection,
   HostingHTTPRequest, HostingHTTPResponse, HostingTransport, HostingPuzzle, HostingSolver,
   HostingTarget, HostingPolicy, HostingNamesPolicy, HostingPlanName, HostingPublished,
-  HostingProblemError, HostingClientError} from './diem-web';
+  HostingProblemError, HostingClientError, IdentitySuccessionInfo, SoftwareSigner} from './diem-web';
+
+/** The message of the `Error` a Blah operation rejects with: a BlahError case name, else
+ * Diem's code (such as `invalidSignature` or `identityMismatch`). `legacyAlgorithm`: from
+ * `legacyCutoff`, a fresh proof or an authority (a DC being adopted) uses an Ed25519 or
+ * P-256 key. */
+export type BlahErrorCode = 'invalidProfile' | 'invalidName' | 'wrongHome' | 'invalidChallenge'
+  | 'challengeExpired' | 'wrongNamespace' | 'invalidDeviceLink' | 'legacyAlgorithm';
 
 /** The runtime normalizes omitted optional values and typed byte arrays before BridgeJS. */
 type OptionalIdentityField = 'account' | 'device' | 'challenge' | 'query' | 'keyID' | 'sessionID' | 'expiresAt'
-  | 'challengeKind' | 'approvedChallenge' | 'domains' | 'fields' | 'actorProfile' | 'profileLifetime' | 'deviceLifetime';
+  | 'challengeKind' | 'approvedChallenge' | 'domains' | 'fields' | 'actorProfile' | 'dcProfile'
+  | 'profileLifetime' | 'deviceLifetime';
 type InputValue<T> = T extends number[] ? number[] | Uint8Array : T;
 type IdentityInputFields = {[K in keyof IdentityRequest]: InputValue<IdentityRequest[K]>};
 export type IdentityInput = Omit<IdentityInputFields, OptionalIdentityField>
@@ -31,6 +39,8 @@ export interface ProfileInfo {
   home: {dc: string; account: string | null; epoch: string} | null;
   /** Decoded content; non-null exactly when `kind` is 'application'. */
   application: ApplicationInfo | null;
+  /** The identity key's Diem encoding: pass it to `seeds.identity` or `seeds.succession`. */
+  identityKey: number[];
 }
 /** An application's decoded profile content. IDs are lowercase hex; versions are exact
  * decimal strings, strictly increasing boundaries. `null` versions enable every version;
@@ -43,8 +53,9 @@ export interface ApplicationInfo {
   oauth: {
     publicClient: boolean;
     redirectURIs: string[];
-    /** `publicKey` is raw: Ed25519 (32 bytes) or SEC1 P-256 (65 bytes). */
-    clientKeys: {keyID: string; algorithm: 'EdDSA' | 'ES256'; publicKey: number[]}[];
+    /** `publicKey` is raw: SEC1 P-384 (97 bytes) for ES384; Ed25519 (32 bytes) and SEC1
+     * P-256 (65 bytes) only in profiles published before ES384 (new content refuses them). */
+    clientKeys: {keyID: string; algorithm: 'ES384' | 'EdDSA' | 'ES256'; publicKey: number[]}[];
   } | null;
   push: {
     credentialsURL: string;
@@ -57,7 +68,7 @@ export interface ApplicationInfo {
 /** The public MTProto `api_id` (a safe integer at least 0x40000000) and 32-hex `api_hash`. */
 export interface ApplicationWirePair {apiID: number; apiHash: string}
 
-export type DCSetupInput = Omit<DCSetupRequest, 'data' | 'profile' | 'profileLifetime' | 'deviceLifetime' | 'removeDevices'> & {
+export type DCSetupInput = Omit<DCSetupRequest, 'data' | 'profile' | 'profileLifetime' | 'deviceLifetime' | 'removeDevices' | 'succession'> & {
   /** Canonical CBOR of the DC's profile fields: `{9: [domains], "com.blahim": {0: 5,
    * 2: endpoints, 3: BIDCOM endpoints, 4: transport key, 5: namespace generation}}`. */
   data: Uint8Array | number[];
@@ -68,6 +79,9 @@ export type DCSetupInput = Omit<DCSetupRequest, 'data' | 'profile' | 'profileLif
   deviceLifetime?: number;
   /** IDs to prune after enrolling the fresh setup device. */
   removeDevices?: (Uint8Array | number[])[];
+  /** With `profile`: return the successor DC's first profile, the seed's ML-DSA-65 identity
+   * with the `seeds.succession` record at key 6, instead of renewing. */
+  succeed?: boolean;
 };
 
 /** A Blah device link's joining side: a user profile homed at the expected DC. */
@@ -86,19 +100,32 @@ export interface DeviceLinkApproval {
 }
 
 export interface DiemClient {
+  /** Diem's LegacyCutoff.time: 2027-01-01T00:00:00Z in Unix seconds. From then on Blah
+   * refuses fresh proofs, DC authorities and successions from Ed25519 and P-256 keys
+   * (`legacyAlgorithm`); stored profiles still verify. */
+  legacyCutoff: 1798761600;
   seeds: Seeds;
+  verify: CryptoBackend['verify'];
+  /** Diem's: verifies a succession record's two signatures, nothing about whom it binds. */
+  verifyIdentitySuccession(encoding: number[] | Uint8Array, crypto: Pick<CryptoBackend, 'verify'>): Promise<IdentitySuccessionInfo>;
   deviceKeys: {generate(): Promise<DeviceKey>};
   hosting: Hosting;
   /** `open(session, response, expectedDC)`: expectedDC is the connected DC's 32-byte identity. */
   deviceLink: DeviceLink<[response: Uint8Array | number[], expectedDC: Uint8Array | number[]],
     DeviceLinkOpened, DeviceLinkApproval>;
-  /** create/enroll/inspect/renew/account/home/domains/addDevice/removeDevice/prove.
+  /** create/enroll/inspect/renew/account/home/domains/addDevice/removeDevice/prove/succeed.
+   * succeed signs the successor's first profile (crypto holds the ML-DSA-65 successor) from
+   * the predecessor's `profile`, homed at `dc`. prove takes the connected DC's `dcProfile`
+   * to answer it from a home naming its predecessor, before `legacyCutoff`.
    * enroll derives authority from the identity signer and certifies a fresh device.
    * create publishes the canonical `ProfileFields` encoding in `fields` when given (same
    * shape as `dcSetup`'s `data`), instead of a new epoch-1 home at `dc`. */
   identityOperation(input: IdentityInput, crypto: CryptoBackend): Promise<IdentityResult>;
   dcSetup(input: DCSetupInput): Promise<DCSetupResult>;
-  verifyDCProfile(domain: string, encoding: number[] | Uint8Array, now: number, crypto: Pick<CryptoBackend, 'verify'>): Promise<DCDiscoveryResult>;
+  /** `pinned` is the DC identity ID (lowercase hex) the caller pinned; the result's `pin`
+   * is the ID to pin next, the successor's after a followed succession. */
+  verifyDCProfile(domain: string, encoding: number[] | Uint8Array, now: number, crypto: Pick<CryptoBackend, 'verify'>,
+    pinned?: string | null): Promise<DCDiscoveryResult>;
   /** Verifies stored public profiles, including lapsed ones, without domain binding.
    * Callers own identity pinning and persistent generation/revision floors. */
   verifyProfile(encoding: number[] | Uint8Array, now: number, crypto: Pick<CryptoBackend, 'verify'>): Promise<ProfileInfo>;
