@@ -398,11 +398,10 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
   const freshID = new Uint8Array(await crypto.subtle.digest('SHA-256', deviceKey(freshDevice)));
   await rejectsWith(() => diem.dcSetup({...input, profile: fullProfile, device: freshDevice,
     removeDevices: [freshID]}), 'identityMismatch');
-  // Diem bounds decoding, not signing: without pruning the profile outgrows 262,144 bytes,
-  // which every verifier refuses.
-  const overfull = await diem.dcSetup({...input, profile: fullProfile, device: freshDevice});
-  check(overfull.profile.length > 262_144, 'Renewal without pruning outgrows the record bound');
-  await rejects(() => publicInfo(overfull.profile));
+  // Diem refuses to sign a record over its 262,144-byte bound, so a renewal that would
+  // outgrow it without pruning fails instead of producing a profile no verifier accepts.
+  await rejectsWith(() => diem.dcSetup({...input, profile: fullProfile, device: freshDevice}),
+    'invalidEncoding');
   check(equal(encode(fields(renewed.profile)), dcData), 'DC fields survive renewal');
   check(renewed.expiresAt === base.now + (91 + 45) * 86400, 'Chosen DC profile lifetime');
   check(renewed.devices[0].expiresAt === base.now + (91 + 120) * 86400, 'Chosen DC certificate lifetime');

@@ -8,7 +8,7 @@ let package = Package(
   name: "BlahDiemWeb",
   dependencies: [
     .package(name: "BlahDiem", path: ".."),
-    .package(url: "https://github.com/UInt8Co/diem.git", revision: "4523cc01f681712341cc22a2cbe32b61d225089b"),
+    .package(url: "https://github.com/UInt8Co/diem.git", revision: "2d0c3c3ada6d70e6c673d73c0fe1545d6aeb2ee9"),
     .package(url: "https://github.com/swiftwasm/JavaScriptKit.git", revision: "777848dfd70279c34f885c0c2f9e2c3fc3a45698"),
   ],
   targets: [
