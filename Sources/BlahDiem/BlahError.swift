@@ -14,4 +14,6 @@ public enum BlahError: Error, Sendable, Equatable {
   case wrongNamespace
   /// A device-link record is malformed or does not match its QR code.
   case invalidDeviceLink
+  /// A legacy key (Ed25519 or P-256) is used where ``LegacyCutoff`` no longer allows it.
+  case legacyAlgorithm
 }

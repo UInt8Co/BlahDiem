@@ -94,7 +94,9 @@ profile-kind-community = 7
 
 ; User, bot, channel, community and sticker-set maps: the kind and the account hosting,
 ; or null while unhosted. Account numbers stay within each kind's MTProto ID space: a
-; community's is Telegram's non-regular channel band.
+; community's is Telegram's non-regular channel band. A successor identity names the
+; identity it succeeded at key 2, from its first profile on; its home DC keeps the
+; succession record itself.
 user-field = hosted-field<profile-kind-user, 1..9007199254740990>
 bot-field = hosted-field<profile-kind-bot, 1..9007199254740990>
 channel-field = hosted-field<profile-kind-channel, 1..997852516351>
@@ -104,7 +106,8 @@ sticker-set-field = hosted-field<profile-kind-sticker-set, 1..922337203685477580
 hosted-field<kind, account> = {
   0: kind,
   1: home<account> / null,
-  blah-unknown<1>,
+  ? 2: digest,                     ; the predecessor's identity ID
+  blah-unknown<2>,
 }
 
 ; The DC hosting an account and the account it allocated there. A later epoch is a new

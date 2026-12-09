@@ -47,7 +47,8 @@ Diem owns every integer key of its records. Blah's application ID is `com.blahim
 - **Profile content**: Diem's keys 0–9 (9 holds the domains) and `"com.blahim"`, a map
   of Blah's integer keys. Key 0 is the profile kind (1 user, 2 channel, 3 bot,
   4 sticker set, 5 DC, 6 application, 7 community). User, bot, channel, community and
-  sticker-set maps hold the ``Home`` or null at key 1. A DC map holds client endpoints at 2, BIDCOM endpoints at 3,
+  sticker-set maps hold the ``Home`` or null at key 1 and, in a successor identity, the
+  predecessor's identity ID at key 2 (see <doc:DeviceAuthority#Replacing-an-identity-key>). A DC map holds client endpoints at 2, BIDCOM endpoints at 3,
   the transport key at 4 and the namespace generation at 5; an application map holds the
   name at 2, download URL 3, bot 4, OAuth 5, push 6 and versions 7. Each type's
   `cborKey…` constants name these keys inside the map.
@@ -195,6 +196,46 @@ A sticker set requires exactly one: replace its short name with `identity.updati
 instead of appending another name or removing its last name. A full release through
 a formerly held name may not be repeatable after success; callers reconcile that
 case separately. Planning is only a discovery hint; the host decides ownership.
+
+## Replacing an identity key
+
+An identity ID is the digest of its key, so moving a seed-derived Ed25519 identity to the
+seed's ML-DSA-65 key makes a new identity. Diem's `IdentitySuccession` records that both
+keys signed; it carries no authority of its own, so for a hosted identity (user, bot,
+channel, community or sticker set) the predecessor's home DC decides, and only it.
+
+The holder of the seed:
+
+1. Gets the succession and the successor key from `IdentitySeed.succession(of:using:)`
+   and signs the successor's first profile with a new non-legacy device. Its content is
+   `AnyBlahProfile.Content(succeeding:homeDC:)`: the predecessor's kind and domains, a
+   home at the DC's current ID with the predecessor's epoch, account and expiry, and the
+   predecessor's ID at key 2 of Blah's map (``HostedContent/predecessor``). Every later
+   revision keeps key 2.
+2. Moves the names first, so the domains serve the successor when the DC fetches them:
+   one hosting transfer at each host whose policy offers succession, otherwise a release
+   of the names by the predecessor and a publication by the successor (which leaves a
+   window). The transfer is idempotent.
+3. Asks the home DC, on a session already authorized for the account, with the record
+   wrapped in an invocation proof by the successor's new device. Until the DC accepts,
+   the predecessor's proofs fail there because its domains serve the successor; the
+   holder retries this step.
+
+`IdentitySuccession.accept(from:to:at:dc:dcSuccession:using:)` is the DC's check of the
+record against the profile it stores and the successor profile it fetched. It requires an
+Ed25519 predecessor that is the stored profile's key, before ``LegacyCutoff`` (from it,
+``BlahError/legacyAlgorithm``); an ML-DSA-65 successor that is the successor profile's
+key; a successor profile of the same kind that verifies now, names the predecessor at key
+2 and certifies only ML-DSA-65 or P-384 devices (else ``BlahError/invalidProfile``); and a
+successor home active at this DC's current ID with the predecessor's epoch and allocated
+account (else ``BlahError/wrongHome``). DC and application profiles are refused.
+
+The rest belongs to the home DC: it accepts only as the predecessor's current home, for a
+live account, on a session already authorized for it, with the account password when one
+is set. Acceptance rebinds the account (same number and epoch) to the successor, stores the
+record, ends the account's other sessions so other devices link again, and is final:
+every later profile, login, signup or succession naming the predecessor is refused, and a
+revision of the successor that drops or changes key 2 is an invalid transition.
 
 ## Proofs
 

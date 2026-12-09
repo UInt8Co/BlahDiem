@@ -51,10 +51,14 @@ public struct HostedContent: Hashable, Sendable {
   public var home: Home?
   /// The domains that serve the profile. Every one is a public username candidate.
   public var domains: [DomainName]
+  /// The identity ID this identity succeeded, if any: set on the successor's first profile
+  /// and kept by every later revision. The home DC keeps the succession record itself.
+  public var predecessor: Digest?
 
-  public init(home: Home?, domains: [DomainName] = []) {
+  public init(home: Home?, domains: [DomainName] = [], predecessor: Digest? = nil) {
     self.home = home
     self.domains = domains
+    self.predecessor = predecessor
   }
 
   /// The first domain. Setting this replaces the domain list with that one name.
@@ -70,6 +74,7 @@ public struct UserProfile: BlahProfile {
   /// content.
   public static let cborKeyKind: UInt64 = 0
   public static let cborKeyHome: UInt64 = cborKeyKind + 1
+  public static let cborKeyPredecessor: UInt64 = cborKeyHome + 1
 
   public let record: ProfileRecord
   public let content: HostedContent
@@ -100,6 +105,7 @@ public struct BotProfile: BlahProfile {
   /// content.
   public static let cborKeyKind: UInt64 = UserProfile.cborKeyKind
   public static let cborKeyHome: UInt64 = UserProfile.cborKeyHome
+  public static let cborKeyPredecessor: UInt64 = UserProfile.cborKeyPredecessor
 
   public let record: ProfileRecord
   public let content: HostedContent
@@ -130,6 +136,7 @@ public struct ChannelProfile: BlahProfile {
   /// content.
   public static let cborKeyKind: UInt64 = UserProfile.cborKeyKind
   public static let cborKeyHome: UInt64 = UserProfile.cborKeyHome
+  public static let cborKeyPredecessor: UInt64 = UserProfile.cborKeyPredecessor
 
   public let record: ProfileRecord
   public let content: HostedContent
@@ -161,6 +168,7 @@ public struct CommunityProfile: BlahProfile {
   /// content.
   public static let cborKeyKind: UInt64 = UserProfile.cborKeyKind
   public static let cborKeyHome: UInt64 = UserProfile.cborKeyHome
+  public static let cborKeyPredecessor: UInt64 = UserProfile.cborKeyPredecessor
 
   public let record: ProfileRecord
   public let content: HostedContent
@@ -192,15 +200,19 @@ public struct StickerSetProfile: BlahProfile {
   /// content.
   public static let cborKeyKind: UInt64 = UserProfile.cborKeyKind
   public static let cborKeyHome: UInt64 = UserProfile.cborKeyHome
+  public static let cborKeyPredecessor: UInt64 = UserProfile.cborKeyPredecessor
 
   public struct Content: Hashable, Sendable {
     public var home: Home?
     /// The set's short name: the one domain that serves its profile.
     public var shortName: DomainName
+    /// The identity ID this set succeeded, if any; see ``HostedContent/predecessor``.
+    public var predecessor: Digest?
 
-    public init(home: Home?, shortName: DomainName) {
+    public init(home: Home?, shortName: DomainName, predecessor: Digest? = nil) {
       self.home = home
       self.shortName = shortName
+      self.predecessor = predecessor
     }
   }
 
@@ -211,13 +223,14 @@ public struct StickerSetProfile: BlahProfile {
 
   public init(record: ProfileRecord) throws(BlahError) {
     let hosted = try HostedRecord.decode(record.fields, kind: .stickerSet)
-    content = Content(home: hosted.home, shortName: hosted.domains[0])
+    content = Content(home: hosted.home, shortName: hosted.domains[0], predecessor: hosted.predecessor)
     self.record = record
   }
 
   public static func fields(for content: Content) throws(BlahError) -> ProfileFields {
     try HostedRecord.encode(
-      HostedContent(home: content.home, domains: [content.shortName]), kind: .stickerSet)
+      HostedContent(home: content.home, domains: [content.shortName],
+        predecessor: content.predecessor), kind: .stickerSet)
   }
 
   /// Replaces the short name: `domains` must be exactly one name.
@@ -257,7 +270,8 @@ public enum AnyBlahProfile: BlahProfile {
       case .community: self = .community(try HostedRecord.decode(fields, kind: .community))
       case .stickerSet:
         let hosted = try HostedRecord.decode(fields, kind: .stickerSet)
-        self = .stickerSet(.init(home: hosted.home, shortName: hosted.domains[0]))
+        self = .stickerSet(.init(home: hosted.home, shortName: hosted.domains[0],
+          predecessor: hosted.predecessor))
       case .dc: self = .dc(try DCProfile.Content(fields: fields))
       case .application: self = .application(try ApplicationProfile.Content(fields: fields))
       }
@@ -400,9 +414,13 @@ enum HostedRecord {
           Home.cborKeyAccount: $0.account.map { .unsigned(UInt64($0)) } ?? .null,
         ])
       } ?? .null
-    return fields(domains: content.domains, blah: [
+    var blah: [UInt64: CBOR] = [
       UserProfile.cborKeyKind: .unsigned(kind.rawValue), UserProfile.cborKeyHome: home,
-    ])
+    ]
+    if let predecessor = content.predecessor {
+      blah[UserProfile.cborKeyPredecessor] = .bytes(predecessor.bytes)
+    }
+    return fields(domains: content.domains, blah: blah)
   }
 
   static func decode(_ fields: ProfileFields, kind: ProfileKind) throws(BlahError) -> HostedContent {
@@ -418,7 +436,9 @@ enum HostedRecord {
         account: h[Home.cborKeyAccount]! == .null
           ? nil : Int64(exactly: try h[Home.cborKeyAccount]!.unsigned(e)) ?? 0)
     }
-    let content = HostedContent(home: home, domains: fields.domains)
+    var predecessor: Digest?
+    if let value = map[UserProfile.cborKeyPredecessor] { predecessor = try value.digest(e) }
+    let content = HostedContent(home: home, domains: fields.domains, predecessor: predecessor)
     try validate(content, kind: kind)
     return content
   }

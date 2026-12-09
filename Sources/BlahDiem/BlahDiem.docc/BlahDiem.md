@@ -42,6 +42,7 @@ let proof = try await identity.prove(loginChallenge)
 - ``HostedContent``
 - ``Home``
 - ``DCAddress``
+- ``DCSuccession``
 
 ### Proofs
 

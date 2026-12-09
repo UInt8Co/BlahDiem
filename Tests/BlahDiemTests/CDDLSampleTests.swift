@@ -37,6 +37,17 @@ import Testing
       user.editingBlah { $0[.unsigned(9)] = .text("future"); $0[.text("org.example.x")] = .unsigned(1) }, decodeUser)
     try samples.valid("user-profile", "user-other-application",
       user.editingContent { $0[.text("org.example.other")] = .array([.unsigned(1)]) }, decodeUser)
+    let successor = try await BasicIdentity<UserProfile>(HostedContent(home: Fixture.home(account: 42),
+      domains: [d("a.example")], predecessor: Digest(hashing: [1])), using: backend).profile.encoding
+    try samples.valid("user-profile", "user-successor", successor, decodeUser)
+    try samples.valid("sticker-set-profile", "sticker-set-successor",
+      await BasicIdentity<StickerSetProfile>(.init(home: Fixture.home(account: 9),
+        shortName: d("cats.one.example"), predecessor: Digest(hashing: [1])), using: backend)
+        .profile.encoding) { _ = try StickerSetProfile(encoding: $0) }
+    try samples.invalid("user-profile", "user-predecessor-not-a-digest",
+      successor.editingBlah { $0[.unsigned(2)] = .bytes([1, 2, 3]) }, decodeUser)
+    try samples.invalid("user-profile", "user-predecessor-null",
+      successor.editingBlah { $0[.unsigned(2)] = .null }, decodeUser)
     try samples.invalid("user-profile", "user-without-home-key", user.editingBlah { $0[.unsigned(1)] = nil }, decodeUser)
     try samples.invalid("user-profile", "user-account-0", user.editingHome { $0[.unsigned(3)] = .unsigned(0) }, decodeUser)
     try samples.invalid("user-profile", "user-account-2^53-1",
