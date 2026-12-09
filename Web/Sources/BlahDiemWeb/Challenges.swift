@@ -152,7 +152,8 @@ func proveChallenge(
     // A relayed call: bind the caller's user, homed at the connected DC, when given.
     var binding: InvocationStatement.UserBinding?
     if let actorProfile = input.actorProfile {
-      binding = try await actorBinding(actorProfile, connectedDC: connectedDC, using: backend)
+      binding = try await actorBinding(actorProfile, connectedDC: connectedDC,
+        following: dcSuccession, using: backend)
     }
     return try await identity.prove(
       InvocationStatement(challenge: challenge, payload: query, binding: binding), viaRelayDC: connectedDC
@@ -170,16 +171,21 @@ func proveChallenge(
 }
 
 /// The acting user of a relayed invocation: a verified user profile, valid now, whose live
-/// home is the connected DC.
+/// home is the connected DC, directly or, before the legacy cutoff, through the connected
+/// DC's verified succession (a home still naming its former ID).
 func actorBinding(
-  _ encoding: [UInt8], connectedDC: Digest, using backend: BrowserBackend
+  _ encoding: [UInt8], connectedDC: Digest, following dcSuccession: DCSuccession?,
+  using backend: BrowserBackend
 ) async throws -> InvocationStatement.UserBinding {
   // The same verification as `verifyProfile`; only a user can act.
   let profile = try await AnyBlahProfile(verifying: encoding, using: backend)
   guard case .user = profile else { throw BlahError.invalidProfile }
   let now = backend.now
   guard profile.validity.contains(now) else { throw BlahError.invalidProfile }
-  guard let home = profile.home, home.dc == connectedDC, home.isActive(at: now) else {
+  guard let home = profile.home,
+    home.dc == connectedDC || dcSuccession?.homes(home.dc, at: connectedDC, time: now) == true,
+    home.isActive(at: now)
+  else {
     throw BlahError.wrongHome
   }
   return try InvocationStatement.UserBinding(actor: InvocationStatement.Hosting(profile))

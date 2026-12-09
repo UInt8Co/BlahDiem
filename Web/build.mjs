@@ -84,8 +84,8 @@ for(const name of ['diem.js', 'device-link-worker.js', 'diem.wasm', 'diem.d.ts',
 // derivation. The worker also derives public identity keys when checking transferred seeds,
 // and carries X-Wing (ML-KEM-768) for device links, with a single @noble/curves and
 // @noble/hashes (see pnpm-workspace.yaml). Both bundles carry the BridgeJS glue for every
-// export. Measured with Diem 4523cc0: WASM 717,724 bytes (br 223,651), diem.js 162,024 (Diem's
-// client now derives ML-DSA-65 identities in JavaScript) and the worker 166,378. The WASM
+// export. Measured with Diem 2d0c3c3: WASM 723,139 bytes (br 224,187), diem.js 162,034 (Diem's
+// client derives ML-DSA-65 identities in JavaScript) and the worker 166,378. The WASM
 // varies by a few hundred compressed bytes between otherwise identical builds.
 if(files['diem.wasm'].bytes > 725_000 || files['diem.wasm.br'].bytes > 226_000 ||
   files['diem.js'].bytes > 163_700 || files['device-link-worker.js'].bytes > 168_100) {

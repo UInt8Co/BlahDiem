@@ -34,7 +34,7 @@ Operations reject with an `Error` whose message is a `BlahError` case name (`inv
 
 - `identityOperation` manages hosted `user`, `channel`, `community`, `bot` and
   `stickerSet` identities. Specify `kind` and an operation: `create`, `enroll`, `inspect`, `renew`,
-  `account`, `home`, `domains`, `addDevice`, `removeDevice`, `prove` or `succeed`. Native profile rules validate
+  `account`, `home`, `domains`, `addDevice`, `removeDevice`, `prove`, `succeed` or `repoint`. Native profile rules validate
   names, account numbers, homes and devices. `profileLifetime` and `deviceLifetime`
   are positive integer seconds, defaulting to 180 days. Profile lifetime must not
   exceed device lifetime. Results include ordered profile domains and profile/device validity intervals;
@@ -53,6 +53,13 @@ current home from `verifyProfile`.
 For a user, `home` moves the identity to `dc`: a later home epoch with no account, which
 the destination allocates at signup. Whichever DC receives that profile ends the old
 hosting's account. Moving to the current home, or a DC profile, is refused.
+`repoint` follows the home DC's own succession instead: pass the successor DC's profile,
+fetched from its discovery domain, as `dcProfile`, that domain as `dcDomain` and its ID as
+`dc`. The library verifies it as `verifyDCProfile` does with the home's DC ID pinned (it
+must name that ID as its predecessor, else `wrongHome`) and signs an ordinary revision whose
+home names `dc` at the same epoch and account: the same hosting, not a move. It needs only
+the device signer, so a device without the seed, or an identity that succeeded before its
+DC did, re-points this way; publish the revision as any other.
 `domains` replaces the ordered domain list under each kind’s native rules (a sticker
 set keeps exactly one). Every domain is a username
 candidate, and at least one domain remains. The caller republishes the signed revision
@@ -153,7 +160,9 @@ operation or challenge kind it is refused (`invalidChallenge`). Proofs need only
 and manage devices. Invalid requests reject without replacing another call's signer.
 A home may still name the DC's former ID after the DC has succeeded: pass the connected
 DC's current profile as `dcProfile`, with `dc` its new ID, and a home naming its
-predecessor answers its challenges until the legacy cutoff (`wrongHome` from then on).
+predecessor answers its challenges until the legacy cutoff (`wrongHome` from then on). The
+same holds for a relayed invocation's `actorProfile` whose home names the connected DC's
+former ID.
 From the cutoff, `prove` refuses a legacy identity key, content signer or device
 (`legacyAlgorithm`) before signing.
 
@@ -196,7 +205,10 @@ one, in this order:
    `DeviceAuthority.md`).
 
 A DC succeeds with `dcSetup`'s `succeed: true`, then publishes the successor profile on its
-discovery domain; clients follow it through `verifyDCProfile`'s `pinned`.
+discovery domain; clients follow it through `verifyDCProfile`'s `pinned`. Identities homed
+there then re-point with `identityOperation`'s `repoint` (a home naming the DC's former ID
+stops proving at the cutoff), except a successor signed by step 2 after the DC's re-key,
+which already names its new ID.
 
 To claim names, sign them with `identityOperation`'s `create` or `domains`, persist that
 revision, then publish it with Diem's `hosting.publish`.

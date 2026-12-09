@@ -7,7 +7,7 @@ import {bytes, idBytes, validTime} from './.build-embedded/checkouts/diem/Web/by
 import {signingBackend} from './.build-embedded/checkouts/diem/Web/crypto-support.js';
 import {blahLinkProtocol} from './device-link-protocol.js';
 
-const operations = new Set(['create', 'enroll', 'inspect', 'renew', 'account', 'home', 'domains', 'addDevice', 'removeDevice', 'prove', 'succeed']);
+const operations = new Set(['create', 'enroll', 'inspect', 'renew', 'account', 'home', 'domains', 'addDevice', 'removeDevice', 'prove', 'succeed', 'repoint']);
 const kinds = new Set(['user', 'channel', 'community', 'bot', 'stickerSet', 'dc']);
 const challengeKinds = new Set(['invocation', 'login', 'oauthConsent', 'accountLink', 'dcAdmin']);
 const optional = ['account', 'device', 'challenge', 'query', 'keyID', 'sessionID', 'expiresAt', 'challengeKind', 'approvedChallenge', 'domains', 'fields', 'actorProfile', 'dcProfile'];

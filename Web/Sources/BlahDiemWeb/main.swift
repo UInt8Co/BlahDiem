@@ -35,6 +35,8 @@ import JavaScriptEventLoop
   public let actorProfile: [UInt8]?
   /// For `prove`: the connected DC's current profile. When it carries the DC's succession
   /// (key 6), a home naming the DC's predecessor proves for it until the legacy cutoff.
+  /// For `repoint`: the successor DC's profile, fetched from `dcDomain`, which the home's DC
+  /// ID must follow to `dc` (`DCProfile.following`).
   public let dcProfile: [UInt8]?
 
   public init(operation: String, domain: String, profile: [UInt8], now: Double, dc: [UInt8], dcDomain: String, generation: String, profileLifetime: Double, deviceLifetime: Double, account: String?, device: [UInt8]?, challenge: [UInt8]?, query: [UInt8]?, keyID: String?, sessionID: String?, expiresAt: Double?, kind: String, challengeKind: String?, approvedChallenge: [UInt8]?, domains: [String]? = nil, fields: [UInt8]? = nil, actorProfile: [UInt8]? = nil, dcProfile: [UInt8]? = nil) {
@@ -117,7 +119,8 @@ JavaScriptEventLoop.installGlobalExecutor()
       // Only an invocation proof names an acting user.
       guard input.actorProfile == nil || (input.operation == "prove" && input.challengeKind == "invocation")
       else { throw BlahError.invalidChallenge }
-      guard input.dcProfile == nil || input.operation == "prove" else { throw BlahError.invalidProfile }
+      guard input.dcProfile == nil || input.operation == "prove" || input.operation == "repoint"
+      else { throw BlahError.invalidProfile }
       let backend = BrowserBackend(now: now, crypto: crypto)
       // The crypto object's keys, held in JavaScript, name their algorithms by length: new
       // identities are ML-DSA-65 and devices ML-DSA-65 or P-384, while a restored legacy
@@ -193,6 +196,17 @@ JavaScriptEventLoop.installGlobalExecutor()
         // A home change is a new hosting: a later epoch at `dc`, which allocates its own account.
         guard kind == "user", !atHome, home.epoch < UInt64.max else { throw BlahError.wrongHome }
         hosted.home = Home(dc: dc, epoch: home.epoch + 1, expiresAt: backend.now + deviceLifetime)
+        try await identity.update(hosted.content)
+      case "repoint":
+        // The home DC re-keyed: an ordinary revision naming its successor ID at the same
+        // epoch and account, which the DC takes as the same hosting, never as a move. No
+        // seed is needed, so a seedless device or an identity that succeeded before its DC
+        // re-points this way.
+        guard let encoding = input.dcProfile, home.dc != dc else { throw BlahError.wrongHome }
+        let followed = try await DCProfile(encoding: encoding).following(
+          pinned: DCAddress(domain: DomainName(input.dcDomain), id: home.dc), using: backend)
+        guard followed.id == dc else { throw BlahError.wrongHome }
+        hosted.home = Home(dc: dc, epoch: home.epoch, expiresAt: backend.now + deviceLifetime, account: home.account)
         try await identity.update(hosted.content)
       case "domains":
         guard let names = input.domains, !names.isEmpty else { throw BlahError.invalidName }

@@ -93,6 +93,42 @@ export async function exerciseSuccession({diem, check, rejects}) {
   await rejectsWith(() => prove(now + 40, {dcProfile: old}), 'wrongHome');
   await rejectsWith(() => prove(cutoff), 'wrongHome');
 
+  // A relayed invocation binds that user as its actor through the DC's succession too.
+  const channelSigner = await (await import('./signers.js')).backend(diem);
+  const channelRequest = {kind: 'channel', domain: 'news.example.org', dc: new Uint8Array(32).fill(9),
+    dcDomain: 'dc.example.org', generation: '1', now};
+  const channel = (await diem.identityOperation({...channelRequest, operation: 'create', profile: []}, channelSigner)).profile;
+  const relayedAt = time => encode({0: 4, 1: 1, 2: channelRequest.domain, 3: new Uint8Array(32).fill(7), 4: time + 60,
+    5: fromHex(successor.id), 6: 18446744073709551614n, 7: 18446744073709551613n});
+  const relay = (time, extra = {}) => diem.identityOperation({...channelRequest, operation: 'prove', profile: channel,
+    now: time, dc: fromHex(successor.id), challengeKind: 'invocation', challenge: relayedAt(time),
+    approvedChallenge: relayedAt(time), expiresAt: time + 60, keyID: '18446744073709551614',
+    sessionID: '18446744073709551613', query: [1, 2, 3], actorProfile: profile, dcProfile: successor.profile, ...extra},
+  channelSigner);
+  const bound = decode(decode((await relay(now + 40)).proof)[0])['com.blahim'];
+  check(bound[1] === 2 && equalBytes(bound[5][0], fromHex(user.identity.id)) && Number(bound[5][1]) === 1,
+    'A relayed actor homed at the DC\'s predecessor binds through its succession');
+  await rejectsWith(() => relay(now + 40, {dcProfile: undefined}), 'wrongHome');
+  await rejectsWith(() => relay(cutoff), 'wrongHome');
+
+  // A device without the seed re-points the home at the successor ID: same epoch and account.
+  const seedless = signers(null, user.device);
+  const repoint = (extra = {}) => diem.identityOperation({...request, operation: 'repoint', profile, now: now + 45,
+    dc: fromHex(successor.id), dcProfile: successor.profile, ...extra}, seedless);
+  const repointed = await repoint();
+  const repointedHome = (await diem.verifyProfile(repointed.profile, now + 45, verifier)).home;
+  check(repointedHome.dc === successor.id && repointedHome.epoch === '1' && repointedHome.account === '1000000' &&
+    repointed.account === '1000000' && repointed.namespace !== '', 'repoint names the successor at the same epoch and account');
+  await rejectsWith(() => repoint({dcProfile: undefined}), 'wrongHome');
+  await rejectsWith(() => repoint({dcProfile: old}), 'wrongHome');
+  await rejectsWith(() => repoint({dc: fromHex(legacy.id)}), 'wrongHome');
+  await rejectsWith(() => repoint({dcDomain: 'other.example.org'}), 'wrongHome');
+  await rejectsWith(() => repoint({profile: repointed.profile}), 'wrongHome');
+  await rejectsWith(() => repoint({dcProfile: [1, 2, 3]}), '');
+  // The re-pointed home proves without the DC profile, also from the cutoff.
+  profile = repointed.profile;
+  check((await prove(cutoff, {dcProfile: undefined})).proof.length > 0, 'A re-pointed home proves after the cutoff');
+
   // A legacy hosted identity succeeds to its seed's ML-DSA-65 identity, homed at the new DC ID.
   const legacyUser = signers(legacy, await p384());
   const hosted = {...request, dc: fromHex(successor.id)};

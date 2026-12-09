@@ -113,10 +113,14 @@ export interface DiemClient {
   /** `open(session, response, expectedDC)`: expectedDC is the connected DC's 32-byte identity. */
   deviceLink: DeviceLink<[response: Uint8Array | number[], expectedDC: Uint8Array | number[]],
     DeviceLinkOpened, DeviceLinkApproval>;
-  /** create/enroll/inspect/renew/account/home/domains/addDevice/removeDevice/prove/succeed.
+  /** create/enroll/inspect/renew/account/home/domains/addDevice/removeDevice/prove/succeed/repoint.
    * succeed signs the successor's first profile (crypto holds the ML-DSA-65 successor) from
    * the predecessor's `profile`, homed at `dc`. prove takes the connected DC's `dcProfile`
    * to answer it from a home naming its predecessor, before `legacyCutoff`.
+   * repoint follows the home DC's re-key: from the successor `dcProfile` fetched at
+   * `dcDomain`, verified to succeed the home's DC ID (as `verifyDCProfile` with that ID
+   * pinned), it signs an ordinary revision whose home names `dc`, the successor ID, at the
+   * same epoch and account (not a move, unlike `home`). Needs no identity seed.
    * enroll derives authority from the identity signer and certifies a fresh device.
    * create publishes the canonical `ProfileFields` encoding in `fields` when given (same
    * shape as `dcSetup`'s `data`), instead of a new epoch-1 home at `dc`. */
