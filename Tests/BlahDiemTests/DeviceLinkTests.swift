@@ -16,15 +16,15 @@ import Testing
   {
     let content = HostedContent(home: home, domains: [domain])
     return try await BasicIdentity(user ? .user(content) : .bot(content),
-      identityKey: seed.identityKey(.ed25519, using: backend),
-      deviceKey: .generate(.ed25519, using: backend), using: backend)
+      identityKey: seed.identityKey(.mlDSA65, using: backend),
+      deviceKey: .generate(using: backend), using: backend)
   }
 
   func request() async throws -> (DeviceLinkRequest, EncryptionPrivateKey, DeviceLinkCode) {
     let recipient = try await DeviceLinkRequest.makeRecipientKey(using: backend)
     let request = try await DeviceLinkRequest(
-      device: DevicePrivateKey.generate(.ed25519, using: backend).publicKey,
-      recipient: recipient.publicKey, label: "Desktop", verifies: [.ed25519])
+      device: DevicePrivateKey.generate(using: backend).publicKey,
+      recipient: recipient.publicKey, label: "Desktop", verifies: [.mlDSA65])
     return (request, recipient, try DeviceLinkCode(requestDigest: request.digest, secret: secret))
   }
 

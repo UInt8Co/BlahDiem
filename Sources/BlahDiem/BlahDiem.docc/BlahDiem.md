@@ -13,7 +13,7 @@ proofs.
 var user = HostedContent(home: Home(dc: dc.id, epoch: 1, expiresAt: expiry), domains: domains)
 let seed = try IdentitySeed.generate(using: backend)
 var identity = try await BasicIdentity<UserProfile>(user,
-  identityKey: seed.identityKey(.ed25519, using: backend), deviceKey: device, using: backend)
+  identityKey: seed.identityKey(.mlDSA65, using: backend), deviceKey: device, using: backend)
 user.home?.account = accountID
 try await identity.update(user)
 let proof = try await identity.prove(loginChallenge)

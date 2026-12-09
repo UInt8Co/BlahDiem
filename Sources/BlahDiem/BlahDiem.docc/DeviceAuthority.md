@@ -23,11 +23,21 @@ profile content and every Blah proof; an encryption key receives HPKE-sealed sec
 A DC's ``DCProfile/transportPublicKey`` is a separate RSA key for MTProto key exchange,
 never a Diem key, and is not post-quantum.
 
-Diem's generic signing default remains ML-DSA-65. Blah clients explicitly derive Ed25519
-identities and generate P-256 devices: Secure Enclave on iOS, non-extractable WebCrypto
-on the web. WebCrypto keys use `KeyProtection.nonExportable`, which makes no hardware
-guarantee. Device private keys are never exported or transferred. Applications persist
-platform key references or CryptoKey objects. Each device key serves one session.
+New identities derive an ML-DSA-65 identity key from the seed. Device keys are created
+by the platform: an ML-DSA-65 Secure Enclave key on Apple platforms from OS 26, an
+ML-DSA-65 Android Keystore key, or a P-384 one where the Keystore has no ML-DSA, and a
+non-extractable WebCrypto ML-DSA-65 key where the browser has one, P-384 otherwise.
+P-384 is only that hardware fallback; it is not post-quantum and cannot be derived from a
+seed. Encryption keys are X-Wing. WebCrypto keys use `KeyProtection.nonExportable`, which
+makes no hardware guarantee. Device private keys are never exported or transferred.
+Applications persist platform key references or CryptoKey objects. Each device key serves
+one session.
+
+Ed25519 and P-256 signing keys and X25519 and P-256 encryption keys are legacy: Diem
+never generates them, but restores them from a seed, a stored reference or a stored
+CryptoKey, so existing identities and devices keep signing until they migrate. Records
+signed with legacy keys keep verifying, and a seed sealed to a legacy key still opens so
+it can be sealed again to an X-Wing key.
 
 ## Wire
 
@@ -71,8 +81,10 @@ Blah links devices with Diem's QR device linking; see
 for the records, the code's binding and the checks Diem makes. Blah adds its own rules:
 
 - The code travels in the QR URL's `blah` parameter (Diem device-link v2: 32-byte secret,
-  with an ephemeral X-Wing post-quantum hybrid recipient key or P-256 fallback). Cross-platform
-  identities use Ed25519 explicitly; the new device's key is a non-exportable P-256 key.
+  with an ephemeral X-Wing post-quantum hybrid recipient key). X-Wing is the only
+  recipient: a request naming a P-256 or X25519 recipient is refused, so a platform
+  without X-Wing cannot link. The new device's key is a platform key as described in
+  <doc:DeviceAuthority#Keys>; an approving identity or device may still be legacy.
 - The approving device saves and publishes the revision certifying the new device
   through its existing profile publisher before sending a response. The DC learns the
   revision through its normal profile fetch. Linking cannot allocate an account.
@@ -109,7 +121,8 @@ to determine whether its window is current. This performs no domain binding; cal
 pin the expected identity and retain monotonic generation/revision floors.
 A profile is a stored record (Diem's `SignaturePolicy.stored`): a P-256 device certificate
 or content signature may be high-S, as records signed before Diem enforced low-S are, and
-still verifies as stored. Blah's challenge proofs are fresh signatures and must be low-S.
+still verifies as stored. P-384 signatures are always low-S, under either policy: no P-384
+record predates the rule. Blah's challenge proofs are fresh signatures and must be low-S.
 
 A hosted identity names its ``Home``: the DC's identity ID, the epoch of the hosting
 and, once allocated, the account number. A later epoch is a new account. Every domain
