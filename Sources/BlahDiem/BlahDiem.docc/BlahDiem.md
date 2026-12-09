@@ -47,6 +47,7 @@ let proof = try await identity.prove(loginChallenge)
 ### Proofs
 
 - ``BlahProof``
+- ``BlahProfile/requireCurrentAlgorithms(at:signer:)``
 - ``BlahStatement``
 - ``LoginChallenge``
 - ``InvocationChallenge``

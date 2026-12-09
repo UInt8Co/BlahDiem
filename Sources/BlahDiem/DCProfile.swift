@@ -217,11 +217,15 @@ public struct DCProfile: BlahProfile {
   /// It verifies the profile, valid at `time` (the backend's time by default), and that it
   /// serves the pinned domain. A recorded succession is followed whenever it is fetched,
   /// also after ``LegacyCutoff``: fetching from the pinned discovery domain over HTTPS is
-  /// the trust of first discovery. Any other profile is ``BlahError/wrongHome``.
+  /// the trust of first discovery. Any other profile is ``BlahError/wrongHome``. From the
+  /// cutoff, a profile whose identity key or content signer is legacy is
+  /// ``BlahError/legacyAlgorithm`` (``BlahProfile/requireCurrentAlgorithms(at:signer:)``).
   public func following(pinned: DCAddress, at time: UInt64? = nil,
     using backend: some CryptoBackend) async throws -> DCAddress
   {
-    try await verify(using: backend, at: time ?? backend.now)
+    let time = time ?? backend.now
+    try await verify(using: backend, at: time)
+    try requireCurrentAlgorithms(at: time)
     guard serves(pinned.domain) else { throw BlahError.wrongHome }
     if id == pinned.id { return pinned }
     guard let succession = try await verifiedSuccession(using: backend),

@@ -34,8 +34,44 @@ extension BlahStatement {
 /// A Diem proof whose value is a ``BlahStatement``.
 public typealias BlahProof<S: BlahStatement> = StatementProof<S>
 
+extension BlahProfile {
+  /// Throws ``BlahError/legacyAlgorithm`` when `time` is at or after ``LegacyCutoff`` and
+  /// this profile's identity key, its content signer or `signer` (the device signing a
+  /// proof) is legacy (Ed25519 or P-256). Every profile kind is covered, DCs and
+  /// applications included.
+  ///
+  /// This is the rule for a fresh use of a profile: a proof, signed or verified, and a
+  /// profile taken as an authority (a client adopting a DC, a DC admitting an application).
+  /// Verifying a stored profile does not call it, so legacy profiles keep verifying for
+  /// display and history.
+  public func requireCurrentAlgorithms(at time: UInt64, signer: DevicePublicKey? = nil)
+    throws(BlahError)
+  {
+    guard LegacyCutoff.isClosed(at: time) else { return }
+    guard !identityKey.key.algorithm.isLegacy, !self.signer.key.algorithm.isLegacy,
+      !(signer?.key.algorithm.isLegacy ?? false)
+    else { throw .legacyAlgorithm }
+  }
+}
+
+extension StatementProof where S: BlahStatement {
+  /// A DC's verification of a fresh Blah proof: ``requireCurrentAlgorithms(at:signer:)``
+  /// for `profile` and the signing device at `time`, then Diem's verification of the
+  /// profile at `time` and of the proof's signature by one of its devices.
+  ///
+  /// DCs use this instead of Diem's `verify(against:using:at:)`, which knows no cutoff.
+  public func verify<P: BlahProfile>(against profile: P, at time: UInt64,
+    using backend: some CryptoBackend) async throws
+  {
+    try profile.requireCurrentAlgorithms(at: time, signer: profile.device(deviceID))
+    try await verify(against: profile, using: backend, at: time)
+  }
+}
+
 extension Identity where Profile: BlahProfile {
-  /// A proof of `statement` by this device, after the statement's own checks.
+  /// A proof of `statement` by this device, after the statement's own checks. From
+  /// ``LegacyCutoff`` (the backend's time) a legacy identity key, content signer or device
+  /// key throws ``BlahError/legacyAlgorithm`` before anything is signed.
   public func prove<S: BlahStatement>(_ statement: S) async throws -> BlahProof<S> {
     try await prove(statement, following: nil)
   }
@@ -48,6 +84,7 @@ extension Identity where Profile: BlahProfile {
   public func prove<S: BlahStatement>(_ statement: S, following dcSuccession: DCSuccession?)
     async throws -> BlahProof<S>
   {
+    try requireCurrentAlgorithms()
     try statement.validate(for: self, following: dcSuccession)
     return try BlahProof(record: await prove(statement.value, for: S.application))
   }
@@ -60,8 +97,15 @@ extension Identity where Profile: BlahProfile {
   public func prove(_ statement: InvocationStatement, viaRelayDC relayDC: Digest) async throws
     -> BlahProof<InvocationStatement>
   {
+    try requireCurrentAlgorithms()
     try statement.validate(for: self, relayDC: relayDC)
     return try BlahProof(record: await prove(statement.value, for: InvocationStatement.application))
+  }
+
+  /// Signing-time check of every Blah proof: from ``LegacyCutoff`` (the backend's time),
+  /// neither the profile's keys nor this device's key may be legacy.
+  func requireCurrentAlgorithms() throws(BlahError) {
+    try profile.requireCurrentAlgorithms(at: backend.now, signer: deviceKey.publicKey)
   }
 
   /// Signing-time check shared by DC challenges: the challenge expires within the

@@ -273,7 +273,8 @@ the database is the same.
 
 Applications have no succession: none had a legacy identity, new ones are ML-DSA-65 from
 the start, and an ``ApplicationProfile`` has no field for a record (its key 8 is an unknown
-key). From ``LegacyCutoff`` a legacy application profile is refused outright.
+key). From ``LegacyCutoff`` a legacy application profile is refused outright (see
+<doc:DeviceAuthority#Legacy-cutoff>).
 
 ## Proofs
 
@@ -288,8 +289,12 @@ challenges, before ``LegacyCutoff``. For cross-DC administration of a hosted cha
 community through an administrator's home DC, callers explicitly opt in with
 `Identity.prove(_:viaRelayDC:)`, which verifies that the profile is a hosted channel or
 community and that the challenge was issued by either its home DC or the named relay DC.
-An approval is signed only when it equals what the user reviewed. The DC verifies the
-``BlahProof`` against the identity's current profile.
+An approval is signed only when it equals what the user reviewed. Every `prove` also
+applies the legacy cutoff below with the backend's time, so a legacy identity or device
+fails before asking. The DC verifies the ``BlahProof`` against the identity's current
+profile with `verify(against:at:using:)`, which applies the cutoff to the profile and the
+signing device before Diem's verification; Diem's own `verify(against:using:at:)` knows no
+cutoff and is not a DC's check.
 
 An ``InvocationStatement`` signs the SHA-512 digest of the exact MTProto query, numbered by
 the DC that issued the challenge. Version 1 binds nothing else. Version 2 adds an
@@ -302,3 +307,36 @@ need a binding. A version-1 decoder rejects version 2, so a binding is never ign
 a version-1 record that happens to carry keys 5 or 6 stays unbound. BlahDiem knows no
 MTProto schema: it encodes and signs the binding, and the verifier checks it against the
 query.
+
+## Legacy cutoff
+
+``LegacyCutoff`` (2027-01-01T00:00:00Z, re-exported from Diem) is protocol, not
+configuration. It covers every Blah profile kind, DCs and applications included, through one
+rule, ``BlahProfile/requireCurrentAlgorithms(at:signer:)``: at or after the cutoff a legacy
+(Ed25519 or P-256) identity key, content signer or signing device throws
+``BlahError/legacyAlgorithm``.
+
+From the cutoff, these are refused:
+
+- signing a Blah proof (`Identity.prove`) and verifying one (`verify(against:at:using:)`):
+  login, signup, invocation, OAuth consent, account-link, DC-admin and application-claim
+  proofs;
+- using a profile as an authority: ``DCProfile/following(pinned:at:using:)`` for a client
+  adopting a DC; a DC admitting or refreshing an application profile, or a push proxy
+  accepting a DC, calls the rule itself;
+- accepting a succession whose predecessor is legacy (`IdentitySuccession.accept`), and a
+  home that names a DC's predecessor ID (``DCSuccession/homes(_:at:time:)``,
+  ``BlahError/wrongHome``);
+- at the DC and the profile host, outside BlahDiem: issuing a challenge to, or keeping a
+  session of, a legacy identity or device, and publishing a legacy profile.
+
+Still accepted:
+
+- stored records: `init(verifying:)` and `verify(using:at:)` of any profile, its
+  certificates and a recorded succession behave as before, so a legacy account's profile
+  and history still display and a recorded succession can be checked later;
+- a DC succession recorded before the cutoff, followed after it by a client that was
+  offline over it;
+- P-384 and ML-DSA-65 keys, and linking a device into any identity.
+
+A legacy application profile has no successor and no grace: from the cutoff it is refused.
