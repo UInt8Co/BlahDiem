@@ -155,10 +155,10 @@ public struct OAuthConsentChallenge: BlahStatement {
   }
 
   /// Requires a live challenge from the identity's home DC.
-  public func validate<I: Identity>(for identity: I) throws(BlahError)
-    where I.Profile: BlahProfile
+  public func validate<I: Identity>(for identity: I, following dcSuccession: DCSuccession?)
+    throws(BlahError) where I.Profile: BlahProfile
   {
     try identity.requireLive(until: expiresAt)
-    try identity.requireHome(dc.id)
+    try identity.requireHome(dc.id, following: dcSuccession)
   }
 }

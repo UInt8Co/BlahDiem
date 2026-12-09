@@ -10,6 +10,7 @@ public struct DCProfile: BlahProfile {
   public static let cborKeyBIDCOMEndpoints: UInt64 = cborKeyEndpoints + 1
   public static let cborKeyTransportPublicKey: UInt64 = cborKeyBIDCOMEndpoints + 1
   public static let cborKeyNamespaceGeneration: UInt64 = cborKeyTransportPublicKey + 1
+  public static let cborKeySuccession: UInt64 = cborKeyNamespaceGeneration + 1
 
   /// The transport carrying MTProto; TLS is independent of the transport.
   public enum Transport: UInt64, Sendable {
@@ -56,16 +57,23 @@ public struct DCProfile: BlahProfile {
     public var transportPublicKey: String
     /// The DC's database generation. A new generation starts a new client namespace.
     public var namespaceGeneration: UInt64?
+    /// The succession that made this identity the DC's successor, if it is one. A DC has no
+    /// home to keep the record, so its profile carries it from the successor's first
+    /// revision on, unchanged. Decoding checks its structure and that its successor is the
+    /// profile's identity key; ``DCProfile/verifiedSuccession(using:)`` verifies it.
+    public var succession: IdentitySuccession?
 
     public init(
       domains: [DomainName], endpoints: [Endpoint], bidcomEndpoints: [Endpoint],
-      transportPublicKey: String, namespaceGeneration: UInt64? = nil
+      transportPublicKey: String, namespaceGeneration: UInt64? = nil,
+      succession: IdentitySuccession? = nil
     ) {
       self.domains = domains
       self.endpoints = endpoints
       self.bidcomEndpoints = bidcomEndpoints
       self.transportPublicKey = transportPublicKey
       self.namespaceGeneration = namespaceGeneration
+      self.succession = succession
     }
 
     init(fields: ProfileFields) throws(BlahError) {
@@ -92,13 +100,20 @@ public struct DCProfile: BlahProfile {
         }
         return result
       }
+      var succession: IdentitySuccession?
+      if let value = a[DCProfile.cborKeySuccession] {
+        do { succession = try IdentitySuccession(encoding: try value.bytesValue()) } catch {
+          throw e
+        }
+      }
       self.init(
         domains: fields.domains,
         endpoints: try endpoints(a[DCProfile.cborKeyEndpoints]!),
         bidcomEndpoints: try endpoints(a[DCProfile.cborKeyBIDCOMEndpoints]!),
         transportPublicKey: try a[DCProfile.cborKeyTransportPublicKey]!.text(e),
         namespaceGeneration: a[DCProfile.cborKeyNamespaceGeneration]! == .null
-          ? nil : try a[DCProfile.cborKeyNamespaceGeneration]!.unsigned(e))
+          ? nil : try a[DCProfile.cborKeyNamespaceGeneration]!.unsigned(e),
+        succession: succession)
       try validate()
     }
 
@@ -116,13 +131,15 @@ public struct DCProfile: BlahProfile {
               ])
             })
         }
-        return HostedRecord.fields(domains: domains, blah: [
+        var blah: [UInt64: CBOR] = [
           DCProfile.cborKeyKind: .unsigned(ProfileKind.dc.rawValue),
           DCProfile.cborKeyEndpoints: encode(endpoints),
           DCProfile.cborKeyBIDCOMEndpoints: encode(bidcomEndpoints),
           DCProfile.cborKeyTransportPublicKey: .text(transportPublicKey),
           DCProfile.cborKeyNamespaceGeneration: namespaceGeneration.map(CBOR.unsigned) ?? .null,
-        ])
+        ]
+        if let succession { blah[DCProfile.cborKeySuccession] = .bytes(succession.encoding) }
+        return HostedRecord.fields(domains: domains, blah: blah)
       }
     }
 
@@ -144,6 +161,9 @@ public struct DCProfile: BlahProfile {
 
   public init(record: ProfileRecord) throws(BlahError) {
     content = try Content(fields: record.fields)
+    guard content.succession.map({ $0.successor == record.identityKey }) ?? true else {
+      throw .invalidProfile
+    }
     self.record = record
   }
 
@@ -173,6 +193,42 @@ public struct DCProfile: BlahProfile {
   public var transportPublicKey: String { content.transportPublicKey }
   /// The DC's database generation. A new generation starts a new client namespace.
   public var namespaceGeneration: UInt64? { content.namespaceGeneration }
+
+  /// The verified succession that made this identity the DC's successor, or nil when the
+  /// profile carries none (key 6). Throws Diem's error when the record does not verify.
+  public func verifiedSuccession(using backend: some CryptoBackend) async throws -> DCSuccession? {
+    guard let succession = content.succession else { return nil }
+    return try await DCSuccession(verifying: succession, using: backend)
+  }
+
+  /// The DC identity key this one succeeded, after verifying the record; nil without one.
+  public func verifiedPredecessor(using backend: some CryptoBackend) async throws
+    -> IdentityPublicKey?
+  {
+    guard let succession = content.succession else { return nil }
+    try await succession.verify(using: backend)
+    return succession.predecessor
+  }
+
+  /// The DC address a client pins after fetching this profile from `pinned`'s discovery
+  /// domain: `pinned` itself when this is the pinned identity, or this identity when its
+  /// verified succession (key 6) names the pinned ID as its predecessor.
+  ///
+  /// It verifies the profile, valid at `time` (the backend's time by default), and that it
+  /// serves the pinned domain. A recorded succession is followed whenever it is fetched,
+  /// also after ``LegacyCutoff``: fetching from the pinned discovery domain over HTTPS is
+  /// the trust of first discovery. Any other profile is ``BlahError/wrongHome``.
+  public func following(pinned: DCAddress, at time: UInt64? = nil,
+    using backend: some CryptoBackend) async throws -> DCAddress
+  {
+    try await verify(using: backend, at: time ?? backend.now)
+    guard serves(pinned.domain) else { throw BlahError.wrongHome }
+    if id == pinned.id { return pinned }
+    guard let succession = try await verifiedSuccession(using: backend),
+      succession.predecessor == pinned.id
+    else { throw BlahError.wrongHome }
+    return DCAddress(domain: pinned.domain, id: id)
+  }
 }
 
 extension DCProfile.Endpoint {

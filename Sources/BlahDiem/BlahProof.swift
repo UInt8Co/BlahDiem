@@ -4,8 +4,11 @@
 /// A conforming type decodes and encodes its record as ``Statement/value``;
 /// ``encoding`` is that record's canonical bytes, exactly as the DC issued them.
 public protocol BlahStatement: Statement {
-  /// Checks that `identity` may sign this statement now.
-  func validate<I: Identity>(for identity: I) throws(BlahError) where I.Profile: BlahProfile
+  /// Checks that `identity` may sign this statement now. With `dcSuccession`, a home
+  /// naming that DC's predecessor counts as a home at its successor before
+  /// ``LegacyCutoff`` (see ``DCSuccession/homes(_:at:time:)``).
+  func validate<I: Identity>(for identity: I, following dcSuccession: DCSuccession?)
+    throws(BlahError) where I.Profile: BlahProfile
 }
 
 extension BlahStatement {
@@ -19,6 +22,13 @@ extension BlahStatement {
 
   /// The canonical encoding: the bytes of ``Statement/value``.
   public var encoding: [UInt8] { value.encoded }
+
+  /// Checks that `identity` may sign this statement now, from its home as named.
+  public func validate<I: Identity>(for identity: I) throws(BlahError)
+    where I.Profile: BlahProfile
+  {
+    try validate(for: identity, following: nil)
+  }
 }
 
 /// A Diem proof whose value is a ``BlahStatement``.
@@ -27,7 +37,18 @@ public typealias BlahProof<S: BlahStatement> = StatementProof<S>
 extension Identity where Profile: BlahProfile {
   /// A proof of `statement` by this device, after the statement's own checks.
   public func prove<S: BlahStatement>(_ statement: S) async throws -> BlahProof<S> {
-    try statement.validate(for: self)
+    try await prove(statement, following: nil)
+  }
+
+  /// A proof of `statement` by this device, where the profile's home may still name the
+  /// DC's former ID: with the DC's verified `dcSuccession`, a challenge from the successor
+  /// is accepted for a home at the predecessor, before ``LegacyCutoff`` (the backend's
+  /// time). A holder that has not re-pointed its home since the DC's re-key signs this
+  /// way; without a succession the check is ``prove(_:)``'s.
+  public func prove<S: BlahStatement>(_ statement: S, following dcSuccession: DCSuccession?)
+    async throws -> BlahProof<S>
+  {
+    try statement.validate(for: self, following: dcSuccession)
     return try BlahProof(record: await prove(statement.value, for: S.application))
   }
 
@@ -53,8 +74,10 @@ extension Identity where Profile: BlahProfile {
     }
   }
 
-  /// Signing-time check shared by DC challenges: `dc` hosts this identity.
-  func requireHome(_ dc: Digest) throws(BlahError) {
-    guard profile.home?.dc == dc else { throw .wrongHome }
+  /// Signing-time check shared by DC challenges: `dc` hosts this identity, directly or,
+  /// before the cutoff, through `dcSuccession`.
+  func requireHome(_ dc: Digest, following dcSuccession: DCSuccession?) throws(BlahError) {
+    guard let home = profile.home, dcSuccession.homes(home.dc, at: dc, time: backend.now)
+    else { throw .wrongHome }
   }
 }

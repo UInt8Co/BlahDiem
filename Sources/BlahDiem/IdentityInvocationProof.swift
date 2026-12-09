@@ -240,11 +240,11 @@ public struct InvocationStatement: BlahStatement {
 
   /// Requires a live challenge from this identity's home DC for a domain that serves its
   /// profile.
-  public func validate<I: Identity>(for identity: I) throws(BlahError)
-    where I.Profile: BlahProfile
+  public func validate<I: Identity>(for identity: I, following dcSuccession: DCSuccession?)
+    throws(BlahError) where I.Profile: BlahProfile
   {
     try identity.requireLive(until: challenge.expiresAt)
-    try identity.requireHome(challenge.dc)
+    try identity.requireHome(challenge.dc, following: dcSuccession)
     guard identity.profile.serves(challenge.domain) else { throw .invalidChallenge }
   }
 

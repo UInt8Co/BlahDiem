@@ -88,13 +88,13 @@ public struct LoginChallenge: BlahStatement {
   }
 
   /// Requires a live challenge for this identity, device and profile, from its home DC.
-  public func validate<I: Identity>(for identity: I) throws(BlahError)
-    where I.Profile: BlahProfile
+  public func validate<I: Identity>(for identity: I, following dcSuccession: DCSuccession?)
+    throws(BlahError) where I.Profile: BlahProfile
   {
     try identity.requireLive(until: expiresAt)
     guard identityID == identity.id, deviceID == identity.deviceKey.publicKey.id,
       profileDigest == identity.profile.digest
     else { throw .invalidChallenge }
-    try identity.requireHome(dc.id)
+    try identity.requireHome(dc.id, following: dcSuccession)
   }
 }

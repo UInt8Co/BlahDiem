@@ -131,7 +131,11 @@ dc-field = {
   4: tstr .size (1..8192),         ; MTProto RSA public key, PEM; not a Diem key
   ; The DC's database generation; a new one starts a new client namespace.
   5: positive-int64 / null,
-  blah-unknown<5>,
+  ; The succession that made this identity the DC's successor: its successor is the
+  ; profile's identity key. Set from the successor's first revision on and never changed.
+  ; A DC has no home to keep the record, so its profile carries it.
+  ? 6: bstr .cbor identity-succession,
+  blah-unknown<6>,
 }
 
 dc-endpoint = tcp-endpoint / websocket-endpoint
@@ -167,7 +171,8 @@ websocket-path = websocket-path-syntax .and websocket-path-length
 websocket-path-syntax = tstr .regexp "/([!-\"$-.0-\\[\\]-~][!-\"$-\\[\\]-~]*)?"
 websocket-path-length = tstr .size (1..2048)
 
-; Client software that connects to any DC. It has no home. Its MTProto api_id and
+; Client software that connects to any DC. It has no home and no succession: key 8 and
+; above are unknown keys. Its MTProto api_id and
 ; api_hash derive from its identity ID (ApplicationWirePair), not from this map.
 application-field = {
   0: profile-kind-application,
@@ -269,7 +274,8 @@ blah-proof-of<statement> = signed-message-of<{
 }>
 
 ; Before signing, a device checks that the statement expires within 120 seconds and is
-; for this identity, from its home DC. An invocation statement for a hosted channel or
+; for this identity, from its home DC (or, before the legacy cutoff, from the successor of
+; a home DC that succeeded, given that DC's verified succession). An invocation statement for a hosted channel or
 ; community may alternatively be signed for an explicitly specified relay DC (an
 ; administrator's home DC) via `Identity.prove(_:viaRelayDC:)`.
 blah-statement =

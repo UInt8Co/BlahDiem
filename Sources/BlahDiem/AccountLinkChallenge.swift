@@ -121,11 +121,11 @@ public struct AccountLinkChallenge: BlahStatement {
   }
 
   /// Requires a live challenge from the identity's home DC, naming this identity if any.
-  public func validate<I: Identity>(for identity: I) throws(BlahError)
-    where I.Profile: BlahProfile
+  public func validate<I: Identity>(for identity: I, following dcSuccession: DCSuccession?)
+    throws(BlahError) where I.Profile: BlahProfile
   {
     try identity.requireLive(until: expiresAt)
     guard identityID == nil || identityID == identity.id else { throw .invalidChallenge }
-    try identity.requireHome(dc.id)
+    try identity.requireHome(dc.id, following: dcSuccession)
   }
 }

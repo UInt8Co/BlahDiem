@@ -117,6 +117,21 @@ import Testing
         blah[.unsigned(list)] = .array(entries)
       }
     }
+    // A successor DC carries the succession record at key 6.
+    let dcSeed = try IdentitySeed.generate(using: backend)
+    let (dcSuccession, dcSuccessor) = try await dcSeed.succession(
+      of: dcSeed.identityKey(.ed25519, using: backend).publicKey, using: backend)
+    var successorContent = dcContent
+    successorContent.succession = dcSuccession
+    let successorDC = try await BasicIdentity<DCProfile>(successorContent, identityKey: dcSuccessor,
+      deviceKey: .generate(using: backend), using: backend).profile.encoding
+    try samples.valid("dc-profile", "dc-successor", successorDC, decodeDC)
+    try samples.invalid("dc-profile", "dc-succession-not-bytes",
+      successorDC.editingBlah { $0[.unsigned(6)] = .unsigned(1) }, decodeDC)
+    try samples.invalid("dc-profile", "dc-succession-not-a-succession",
+      successorDC.editingBlah { $0[.unsigned(6)] = .bytes(CBOR.record([:]).encoded) }, decodeDC)
+    try samples.invalid("dc-profile", "dc-succession-null",
+      successorDC.editingBlah { $0[.unsigned(6)] = .null }, decodeDC)
     try samples.valid("dc-profile", "dc-ignored-key-1", dc.editingBlah { $0[.unsigned(1)] = .text("ignored") }, decodeDC)
     try samples.valid("dc-profile", "dc-websocket-root-path", endpoint(2, 1) { $0[.unsigned(4)] = .text("/") }, decodeDC)
     try samples.invalid("dc-profile", "dc-without-domains", dc.editingContent { $0[.unsigned(9)] = .array([]) }, decodeDC)
@@ -157,6 +172,9 @@ import Testing
     try samples.valid("application-profile", "app-minimal", await BasicIdentity<ApplicationProfile>(
       .init(domains: [d("min.example")], name: "M", oauth: .init(publicClient: true, redirectURIs: ["com.example.min:/cb"]),
         push: .init(credentialsURL: "https://p.example"), versions: []), using: backend).profile.encoding, decodeApp)
+    // Applications have no succession: a key 8 is an unknown key, ignored.
+    try samples.valid("application-profile", "app-unknown-key-8",
+      app.editingBlah { $0[.unsigned(8)] = .bytes(dcSuccession.encoding) }, decodeApp)
     func nested(_ key: UInt64, _ edit: @escaping (inout [CBOR: CBOR]) throws -> Void) throws -> [UInt8] {
       try app.editingBlah { blah in
         var map = try blah[.unsigned(key)]!.mapValue()

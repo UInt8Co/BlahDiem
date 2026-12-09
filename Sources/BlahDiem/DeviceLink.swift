@@ -36,14 +36,15 @@ extension DeviceLinkGrant {
   }
 
   /// The grant's profile, verified as by Diem's `verify(as:for:at:using:)` and accepted by
-  /// ``acceptLink(of:at:expectedDC:)``.
+  /// ``acceptLink(of:at:expectedDC:following:)``.
   @discardableResult
-  public func verify(for request: DeviceLinkRequest, expectedDC: Digest?, at time: UInt64? = nil,
+  public func verify(for request: DeviceLinkRequest, expectedDC: Digest?,
+    following dcSuccession: DCSuccession? = nil, at time: UInt64? = nil,
     using backend: some CryptoBackend) async throws -> AnyBlahProfile
   {
     let time = time ?? backend.now
     let profile = try await verify(as: AnyBlahProfile.self, for: request, at: time, using: backend)
-    try acceptLink(of: profile, at: time, expectedDC: expectedDC)
+    try acceptLink(of: profile, at: time, expectedDC: expectedDC, following: dcSuccession)
     return profile
   }
 }
@@ -65,9 +66,12 @@ extension DeviceLinkResponse {
   /// (see ``DeviceLinkGrant/requireBlahFields()``) of a user whose home at `expectedDC` is
   /// active at `time` with an allocated account. Blah's checks run before the sealed seed
   /// is opened. A missing `expectedDC` is ``BlahError/wrongHome``: a response cannot
-  /// establish which DC the client intended to connect to.
+  /// establish which DC the client intended to connect to. With the DC's verified
+  /// `dcSuccession`, a home naming its predecessor matches an `expectedDC` naming its
+  /// successor, before ``LegacyCutoff``.
   public static func open(_ bytes: [UInt8], recipientKey: EncryptionPrivateKey,
     request: DeviceLinkRequest, code: DeviceLinkCode, expectedDC: Digest?,
+    following dcSuccession: DCSuccession? = nil,
     at time: UInt64? = nil, using backend: some CryptoBackend) async throws
     -> Opened<AnyBlahProfile>
   {
@@ -75,7 +79,7 @@ extension DeviceLinkResponse {
     let time = time ?? backend.now
     return try await open(bytes, as: AnyBlahProfile.self, recipientKey: recipientKey,
       request: request, code: code, at: time, using: backend) { profile, grant in
-      try grant.acceptLink(of: profile, at: time, expectedDC: expectedDC)
+      try grant.acceptLink(of: profile, at: time, expectedDC: expectedDC, following: dcSuccession)
     }
   }
 }
@@ -83,14 +87,14 @@ extension DeviceLinkResponse {
 extension DeviceLinkGrant {
   /// Blah's device-link acceptance, Diem's `accept` check: Blah's field rules, then a user
   /// profile whose home is active at `time` with an allocated account, at `expectedDC`
-  /// when given.
-  public func acceptLink(of profile: AnyBlahProfile, at time: UInt64, expectedDC: Digest?)
-    throws(BlahError)
+  /// when given, directly or through `dcSuccession` (``DCSuccession/homes(_:at:time:)``).
+  public func acceptLink(of profile: AnyBlahProfile, at time: UInt64, expectedDC: Digest?,
+    following dcSuccession: DCSuccession? = nil) throws(BlahError)
   {
     try requireBlahFields()
     guard case .user = profile else { throw .invalidProfile }
     guard let home = profile.home, home.account != nil, home.isActive(at: time),
-      expectedDC == nil || home.dc == expectedDC
+      expectedDC.map({ dcSuccession.homes(home.dc, at: $0, time: time) }) ?? true
     else { throw .wrongHome }
   }
 }

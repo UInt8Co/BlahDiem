@@ -49,7 +49,8 @@ Diem owns every integer key of its records. Blah's application ID is `com.blahim
   4 sticker set, 5 DC, 6 application, 7 community). User, bot, channel, community and
   sticker-set maps hold the ``Home`` or null at key 1 and, in a successor identity, the
   predecessor's identity ID at key 2 (see <doc:DeviceAuthority#Replacing-an-identity-key>). A DC map holds client endpoints at 2, BIDCOM endpoints at 3,
-  the transport key at 4 and the namespace generation at 5; an application map holds the
+  the transport key at 4, the namespace generation at 5 and, in a successor DC, its
+  succession record at 6; an application map holds the
   name at 2, download URL 3, bot 4, OAuth 5, push 6 and versions 7. Each type's
   `cborKey…` constants name these keys inside the map.
 - **Proofs**: the proof's `"com.blahim"` value is the signed statement's record, so a
@@ -97,9 +98,9 @@ for the records, the code's binding and the checks Diem makes. Blah adds its own
   `com.blahim` field, only with seed transfer, and carries no authority.
 
 ``DeviceLinkResponse/seal(_:for:code:using:)`` and
-``DeviceLinkResponse/open(_:recipientKey:request:code:expectedDC:at:using:)`` apply
+``DeviceLinkResponse/open(_:recipientKey:request:code:expectedDC:following:at:using:)`` apply
 these rules to Diem's `seal` and `open` with ``AnyBlahProfile``, as their acceptance
-check ``DeviceLinkGrant/acceptLink(of:at:expectedDC:)``. It runs before a sealed seed is
+check ``DeviceLinkGrant/acceptLink(of:at:expectedDC:following:)``. It runs before a sealed seed is
 opened, so a refused grant never reveals its seed. ``DeviceLinkGrant`` carries the
 metadata. Any opening failure ends the
 link session. After success the caller stores custody before completing sign-in with a
@@ -141,6 +142,15 @@ including a query. TLS is explicit for either transport. The endpoint lists are 
 and contain no duplicates; BIDCOM accepts TCP only and can be empty. Clients verify the
 profile and that it serves its discovery domain before using these values. The field
 keys and validation belong to each profile type.
+
+A DC that replaced its identity key carries the `IdentitySuccession` that made it the
+successor in its own profile, at key 6 of Blah's map (``DCProfile/Content/succession``),
+from the successor's first revision on and unchanged after. A hosted identity's home DC
+keeps that identity's record, but a DC has no home to keep its own, and its authority is
+its discovery domain: a client that fetched the profile there can check the record itself.
+Decoding requires a well-formed record whose successor is the profile's identity key;
+``DCProfile/verifiedSuccession(using:)`` and ``DCProfile/verifiedPredecessor(using:)``
+verify its signatures.
 
 An ``ApplicationProfile`` describes client software that connects to any DC. It has
 no home. Its first domain names it to DCs and OAuth. It carries a display name and
@@ -237,6 +247,34 @@ record, ends the account's other sessions so other devices link again, and is fi
 every later profile, login, signup or succession naming the predecessor is refused, and a
 revision of the successor that drops or changes key 2 is an invalid transition.
 
+A DC has no home to accept its succession. The operator derives both keys from the
+recovery words and signs the successor's first `DCProfile`: the fields a renewal would sign,
+by a new non-legacy device, plus the record at key 6. The DC accepts it once, before the
+cutoff, when the record's predecessor is its installed identity, and from then on serves the
+new profile and issues every challenge with the new ID. Its own account, 777000 in epoch 1,
+follows the profile's ID without a rule of its own: number, epoch and alias stay. The
+client namespace hashes the DC ID, so it changes; the namespace generation does not, since
+the database is the same.
+
+- **Clients** follow with ``DCProfile/following(pinned:at:using:)``: it verifies the profile
+  fetched from the pinned discovery domain and returns the address to pin, the pinned one
+  or, when the verified record's predecessor is the pinned ID, the successor. Anything
+  else is ``BlahError/wrongHome``. A recorded succession is followed also after the cutoff,
+  so a client offline over it still catches up.
+- **Homes** that still name the DC's former ID keep working until the cutoff. A
+  ``DCSuccession`` (the verified predecessor and successor IDs) lets
+  `Identity.prove(_:following:)`,
+  ``DeviceLinkResponse/open(_:recipientKey:request:code:expectedDC:following:at:using:)``
+  and `IdentitySuccession.accept(from:to:at:dc:dcSuccession:using:)` count a home at the
+  predecessor as a home at the successor. A user's successor profile names the new ID; a
+  holder that migrated before the DC, or a device without the seed, signs an ordinary
+  revision re-pointing its home at the same epoch and account, which the DC takes as the
+  same hosting.
+
+Applications have no succession: none had a legacy identity, new ones are ML-DSA-65 from
+the start, and an ``ApplicationProfile`` has no field for a record (its key 8 is an unknown
+key). From ``LegacyCutoff`` a legacy application profile is refused outright.
+
 ## Proofs
 
 A DC issues a ``BlahStatement`` — a login, invocation or approval challenge, a Diem
@@ -244,7 +282,9 @@ A DC issues a ``BlahStatement`` — a login, invocation or approval challenge, a
 returns a ``BlahProof``, Diem's `StatementProof`. Before signing, Blah's `prove` checks
 that the statement is live (it expires within 120 seconds, else
 ``BlahError/challengeExpired``), from the identity's home (else ``BlahError/wrongHome``)
-and for this identity and device. For cross-DC administration of a hosted channel or
+and for this identity and device. `Identity.prove(_:following:)` takes the home DC's
+verified ``DCSuccession`` so a home still naming the DC's former ID signs its successor's
+challenges, before ``LegacyCutoff``. For cross-DC administration of a hosted channel or
 community through an administrator's home DC, callers explicitly opt in with
 `Identity.prove(_:viaRelayDC:)`, which verifies that the profile is a hosted channel or
 community and that the challenge was issued by either its home DC or the named relay DC.
