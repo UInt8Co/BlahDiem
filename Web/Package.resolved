@@ -6,7 +6,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/UInt8Co/diem.git",
       "state" : {
-        "revision" : "2d0c3c3ada6d70e6c673d73c0fe1545d6aeb2ee9"
+        "revision" : "4d304df7dfd4b625432b59127b3388ec8c848b57"
       }
     },
     {
