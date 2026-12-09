@@ -148,7 +148,7 @@ client data (public-client flag, exact redirect URIs validated by
 ``ApplicationProfile/isValidRedirectURI(_:)`` — `https://` with a host, loopback-only
 `http://127.0.0.1` / `http://[::1]`, or a reverse-DNS custom scheme containing `.` with a
 non-empty path, rejecting userinfo, fragments, backslashes, control characters and reserved
-OAuth query parameters — and `private_key_jwt` keys for `EdDSA` or `ES256`), push proxy
+OAuth query parameters — and `private_key_jwt` keys), push proxy
 endpoints (an HTTPS credentials URL, APNs topic and production and sandbox proxies, a Web
 Push proxy and VAPID public key) and enabled versions. The versions are strictly increasing
 boundaries. Each one starts a range that runs up to the next. The ranges alternate between
@@ -162,6 +162,19 @@ never treat `api_id` alone as an authenticating application identifier without p
 full 256-bit identity ID. ``OAuthConsentChallenge`` (version 2) enforces the same strict
 redirect URI rules and binds every derived application (`api_id >= 0x40000000`) to its
 256-bit `appIdentityID` and primary `appDomain`.
+
+A `private_key_jwt` client key is a JWS `ES384` key, a 97-byte SEC1 uncompressed P-384
+key, with the wire code of Diem's P-384 algorithm (7). `EdDSA` (Ed25519, 1) and `ES256`
+(P-256, 2) keys are legacy: a published profile that lists them still decodes and
+verifies, but building content refuses them
+(``BlahError/invalidProfile`` from ``ApplicationProfile/fields(for:)``, so also from an
+update or a domain change). Renewal re-signs the stored fields and is unaffected; an
+application replaces legacy keys before its next content or domain change.
+
+The VAPID public key stays a 65-byte P-256 key. RFC 8292 fixes VAPID to `ES256` over P-256
+and push services accept nothing else. The key authenticates the application's push proxy
+to a push service and is never a Diem key or a Blah identity, so the move away from
+classical Diem keys does not reach it.
 
 ## Profile hosting
 

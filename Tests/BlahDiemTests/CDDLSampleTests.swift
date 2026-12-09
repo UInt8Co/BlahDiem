@@ -133,8 +133,7 @@ import Testing
       oauth: .init(publicClient: false,
         redirectURIs: ["https://app.example/callback", "com.example.app:/oauth", "http://127.0.0.1/cb"],
         clientKeys: [
-          .init(keyID: "ed-1", algorithm: .edDSA, rawRepresentation: [UInt8](repeating: 3, count: 32)),
-          .init(keyID: "p256-1", algorithm: .es256, rawRepresentation: [4] + [UInt8](repeating: 5, count: 64)),
+          .init(keyID: "p384-1", algorithm: .es384, rawRepresentation: [4] + [UInt8](repeating: 3, count: 96)),
         ]),
       push: .init(credentialsURL: "https://push.app.example/credentials",
         apns: .init(topic: "com.example.app", productionURL: "https://push.app.example/apns",
@@ -169,13 +168,31 @@ import Testing
       nested(5) { $0[.unsigned(1)] = .array([.text("http://app.example/cb")]) }, decodeApp)
     try samples.invalid("application-profile", "app-redirect-userinfo",
       nested(5) { $0[.unsigned(1)] = .array([.text("https://user@app.example/cb")]) }, decodeApp)
-    try samples.invalid("application-profile", "app-eddsa-key-65-bytes", nested(5) { oauth in
-      var keys = try oauth[.unsigned(2)]!.arrayValue()
-      var key = try keys[0].mapValue()
-      key[.unsigned(2)] = .bytes([UInt8](repeating: 3, count: 65))
-      keys[0] = .map(key)
-      oauth[.unsigned(2)] = .array(keys)
-    }, decodeApp)
+    func clientKey(_ algorithm: UInt64, _ bytes: [UInt8]) throws -> [UInt8] {
+      try nested(5) { oauth in
+        var keys = try oauth[.unsigned(2)]!.arrayValue()
+        var key = try keys[0].mapValue()
+        key[.unsigned(1)] = .unsigned(algorithm)
+        key[.unsigned(2)] = .bytes(bytes)
+        keys[0] = .map(key)
+        oauth[.unsigned(2)] = .array(keys)
+      }
+    }
+    // Published profiles may list legacy EdDSA and ES256 keys; new content lists ES384 only.
+    try samples.valid("application-profile", "app-published-eddsa-key",
+      clientKey(1, [UInt8](repeating: 3, count: 32)), decodeApp)
+    try samples.valid("application-profile", "app-published-es256-key",
+      clientKey(2, [4] + [UInt8](repeating: 3, count: 64)), decodeApp)
+    try samples.invalid("application-profile", "app-eddsa-key-65-bytes",
+      clientKey(1, [UInt8](repeating: 3, count: 65)), decodeApp)
+    try samples.invalid("application-profile", "app-es256-key-97-bytes",
+      clientKey(2, [4] + [UInt8](repeating: 3, count: 96)), decodeApp)
+    try samples.invalid("application-profile", "app-es384-key-65-bytes",
+      clientKey(7, [4] + [UInt8](repeating: 3, count: 64)), decodeApp)
+    try samples.invalid("application-profile", "app-es384-key-98-bytes",
+      clientKey(7, [4] + [UInt8](repeating: 3, count: 97)), decodeApp)
+    try samples.invalid("application-profile", "app-client-key-algorithm-5",
+      clientKey(5, [UInt8](repeating: 3, count: 1952)), decodeApp)
     try samples.invalid("application-profile", "app-vapid-key-64-bytes", nested(6) { push in
       var web = try push[.unsigned(2)]!.mapValue()
       web[.unsigned(1)] = .bytes([UInt8](repeating: 4, count: 64))

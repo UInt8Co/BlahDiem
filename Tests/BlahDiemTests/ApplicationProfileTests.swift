@@ -14,8 +14,8 @@ import Testing
     oauth: .init(publicClient: false,
       redirectURIs: ["https://app.example/callback", "com.example.app:/oauth", "http://127.0.0.1/cb"],
       clientKeys: [
-        .init(keyID: "ed-1", algorithm: .edDSA, rawRepresentation: [UInt8](repeating: 3, count: 32)),
-        .init(keyID: "p256-1", algorithm: .es256, rawRepresentation: [4] + [UInt8](repeating: 5, count: 64)),
+        .init(keyID: "p384-1", algorithm: .es384, rawRepresentation: [4] + [UInt8](repeating: 3, count: 96)),
+        .init(keyID: "p384-2", algorithm: .es384, rawRepresentation: [4] + [UInt8](repeating: 5, count: 96)),
       ]),
     push: .init(credentialsURL: "https://push.app.example/credentials",
       apns: .init(topic: "com.example.app", productionURL: "https://push.app.example/apns",
@@ -23,6 +23,11 @@ import Testing
       webPush: .init(proxyURL: "https://push.app.example/web",
         vapidPublicKey: [4] + [UInt8](repeating: 6, count: 64))),
     versions: [-5, 0, 100, 200, 300])
+
+  static let legacyKeys: [ApplicationProfile.ClientKey] = [
+    .init(keyID: "ed-1", algorithm: .edDSA, rawRepresentation: [UInt8](repeating: 3, count: 32)),
+    .init(keyID: "p256-1", algorithm: .es256, rawRepresentation: [4] + [UInt8](repeating: 5, count: 64)),
+  ]
 
   @Test func roundTripsEveryFieldAndDecodesAsAnyKind() async throws {
     let minimal = ApplicationProfile.Content(domains: [try DomainName("min.example")], name: "M")
@@ -42,6 +47,50 @@ import Testing
     #expect(throws: BlahError.invalidProfile) { try ApplicationProfile(record: user.profile.record) }
     let app = try await BasicIdentity<ApplicationProfile>(Self.full, using: backend)
     #expect(throws: BlahError.invalidProfile) { try BotProfile(record: app.profile.record) }
+  }
+
+  @Test func clientKeyAlgorithmsAreDiemCodes() {
+    #expect(ApplicationProfile.ClientKey.Algorithm.allCases.map(\.rawValue) == [1, 2, 7])
+    #expect(ApplicationProfile.ClientKey.Algorithm.allCases.map(\.isLegacy) == [true, true, false])
+    #expect(ApplicationProfile.ClientKey.Algorithm.es384.rawValue == PublicKey.Algorithm.p384.rawValue)
+  }
+
+  /// A profile published with `EdDSA` and `ES256` client keys, signed as stored fields.
+  @Test func publishedLegacyClientKeysVerifyButNewContentRefusesThem() async throws {
+    var fields = try ApplicationProfile.fields(for: Self.full)
+    fields.blah[ApplicationProfile.cborKeyOAuth] = .record([
+      ApplicationProfile.OAuth.cborKeyPublicClient: .bool(false),
+      ApplicationProfile.OAuth.cborKeyRedirectURIs: .array([.text("https://app.example/callback")]),
+      ApplicationProfile.OAuth.cborKeyClientKeys: .array(Self.legacyKeys.map {
+        .record([0: .text($0.keyID), 1: .unsigned($0.algorithm.rawValue), 2: .bytes($0.rawRepresentation)])
+      }),
+    ])
+    let identityKey = try await IdentityPrivateKey.generate(using: backend)
+    let deviceKey = try await DevicePrivateKey.generate(using: backend)
+    let published = try await BasicIdentity<ProfileRecord>(fields, identityKey: identityKey,
+      deviceKey: deviceKey, using: backend).profile
+    let verified = try await ApplicationProfile(verifying: published.encoding, using: backend)
+    #expect(verified.content.oauth?.clientKeys == Self.legacyKeys)
+    let any = try await AnyBlahProfile(verifying: published.encoding, using: backend)
+    #expect(any.content == .application(verified.content))
+
+    // Building content from it is refused, also through the hosting client's domain change.
+    #expect(throws: BlahError.invalidProfile) { try ApplicationProfile.fields(for: verified.content) }
+    #expect(throws: BlahError.invalidProfile) {
+      try ApplicationProfile.content(verified.content, replacingDomains: [DomainName("new.example")])
+    }
+    #expect(throws: BlahError.invalidProfile) {
+      try any.content.replacingDomains([DomainName("new.example")])
+    }
+    var identity = try await BasicIdentity<ApplicationProfile>(profile: verified, deviceKey: deviceKey,
+      identityKey: identityKey, using: backend)
+    await #expect(throws: BlahError.invalidProfile) { try await identity.update(verified.content) }
+
+    // Renewal re-signs the stored fields unchanged; replacing the keys makes content again.
+    #expect(try await identity.renew().record.fields == published.record.fields)
+    var replaced = verified.content
+    replaced.oauth?.clientKeys = Self.full.oauth!.clientKeys
+    #expect(try await identity.update(replaced).content.oauth?.clientKeys == Self.full.oauth?.clientKeys)
   }
 
   @Test func replacingDomainsKeepsTheApplication() throws {
@@ -86,11 +135,15 @@ import Testing
     }
     with { $0.oauth?.redirectURIs = [] }
     with { $0.oauth?.redirectURIs = ["https://a.example/", "https://a.example/"] }
-    with { $0.oauth?.clientKeys[1].keyID = "ed-1" }
+    with { $0.oauth?.clientKeys[1].keyID = "p384-1" }
     with { $0.oauth?.clientKeys[0].keyID = "" }
-    with { $0.oauth?.clientKeys[0].rawRepresentation = [UInt8](repeating: 3, count: 33) }
+    with { $0.oauth?.clientKeys[0].rawRepresentation = [4] + [UInt8](repeating: 3, count: 95) }
+    with { $0.oauth?.clientKeys[0].rawRepresentation = [4] + [UInt8](repeating: 3, count: 97) }
     with { $0.oauth?.clientKeys[1].rawRepresentation[0] = 2 }
-    with { $0.oauth?.clientKeys[1].algorithm = .edDSA }
+    with { $0.oauth?.clientKeys[1].algorithm = .es256 }
+    // Well-formed legacy keys: published profiles may list them, new content may not.
+    with { $0.oauth?.clientKeys[0] = Self.legacyKeys[0] }
+    with { $0.oauth?.clientKeys[1] = Self.legacyKeys[1] }
     with { $0.push?.apns?.topic = "" }
     with { $0.push?.webPush?.vapidPublicKey = [4] + [UInt8](repeating: 6, count: 32) }
     with { $0.versions = [1, 1] }

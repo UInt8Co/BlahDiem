@@ -48,10 +48,21 @@ public struct ApplicationProfile: BlahProfile {
 
     /// A JWS algorithm. Raw values are wire codes, matching Diem's key algorithms.
     public enum Algorithm: UInt64, Hashable, Sendable, CaseIterable {
-      /// JWS `EdDSA` with a 32-byte Ed25519 public key.
+      /// JWS `EdDSA` with a 32-byte Ed25519 public key. Legacy.
       case edDSA = 1
-      /// JWS `ES256` with a 65-byte SEC1 uncompressed P-256 public key.
+      /// JWS `ES256` with a 65-byte SEC1 uncompressed P-256 public key. Legacy.
       case es256 = 2
+      /// JWS `ES384` with a 97-byte SEC1 uncompressed P-384 public key.
+      case es384 = 7
+
+      /// Whether the algorithm is a legacy one, `EdDSA` or `ES256`: a published profile
+      /// listing such a key still decodes and verifies, but new content cannot list one.
+      public var isLegacy: Bool {
+        switch self {
+        case .edDSA, .es256: true
+        case .es384: false
+        }
+      }
     }
 
     /// The JWS `kid` that selects this key, unique within the profile.
@@ -72,6 +83,7 @@ public struct ApplicationProfile: BlahProfile {
       return switch algorithm {
       case .edDSA: rawRepresentation.count == 32
       case .es256: rawRepresentation.count == 65 && rawRepresentation[0] == 4
+      case .es384: rawRepresentation.count == 97 && rawRepresentation[0] == 4
       }
     }
   }
@@ -87,7 +99,8 @@ public struct ApplicationProfile: BlahProfile {
     public var publicClient: Bool
     /// The exact redirect URIs the client may use.
     public var redirectURIs: [String]
-    /// Keys for `private_key_jwt` client authentication.
+    /// Keys for `private_key_jwt` client authentication. New content lists only `ES384`
+    /// keys; a published profile may still list legacy `EdDSA` and `ES256` ones.
     public var clientKeys: [ClientKey]
 
     public init(publicClient: Bool, redirectURIs: [String], clientKeys: [ClientKey] = []) {
@@ -264,9 +277,14 @@ public struct ApplicationProfile: BlahProfile {
       try validate()
     }
 
+    /// The signed fields of new content. Decoding accepts legacy client keys so published
+    /// profiles keep verifying, but content built from here lists only `ES384` keys.
     var fields: ProfileFields {
       get throws(BlahError) {
         try validate()
+        guard !(oauth?.clientKeys.contains(where: { $0.algorithm.isLegacy }) ?? false) else {
+          throw .invalidProfile
+        }
         typealias P = ApplicationProfile
         func optional<T>(_ value: T?, _ encode: (T) -> CBOR) -> CBOR { value.map(encode) ?? .null }
         return HostedRecord.fields(domains: domains, blah: [
@@ -357,6 +375,9 @@ public struct ApplicationProfile: BlahProfile {
     self.record = record
   }
 
+  /// The signed fields of `content`. Throws ``BlahError/invalidProfile`` for invalid content,
+  /// including a legacy client key: an application replaces those with `ES384` keys before
+  /// its next content or domain change.
   public static func fields(for content: Content) throws(BlahError) -> ProfileFields {
     try content.fields
   }
