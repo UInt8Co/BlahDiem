@@ -66,7 +66,7 @@ import Testing
       let c = try await succeed(content)
       try await accept(c)
       #expect(c.new.content.predecessor == c.old.id && c.new.domains == c.old.domains)
-      #expect(c.new.home == c.old.home && c.new.identityKey.key.algorithm == .mlDSA65)
+      #expect(c.new.home == c.old.home && c.new.identityKey.key.algorithm == .mlDSA87)
     }
   }
 
@@ -124,19 +124,23 @@ import Testing
   @Test func refusesASuccessorThatIsNotTheRecordsMLDSAKey() async throws {
     let content = AnyBlahProfile.Content.user(HostedContent(home: home(), domains: [domain]))
     var c = try await succeed(content)
-    // The profile of another ML-DSA-65 key.
+    // The profile of another ML-DSA-87 key.
     c.new = try await successor(.init(succeeding: c.old, homeDC: dc),
       identityKey: .generate(using: backend))
     await #expect(throws: BlahError.invalidProfile) { try await accept(c) }
 
-    // A P-384 successor key: not legacy, so Diem signs it, but Blah wants ML-DSA-65.
+    // The seed's ML-DSA-65 key or a P-384 key: not legacy, so Diem signs the record, but
+    // Blah wants ML-DSA-87.
     let (seed, old) = try await legacy(content)
-    let p384 = try await IdentityPrivateKey.restored(.p384, using: backend)
-    let succession = try await IdentitySuccession(
-      from: seed.identityKey(matching: old.identityKey, using: backend), to: p384)
-    let new = try await successor(.init(succeeding: old, homeDC: dc), identityKey: p384)
-    await #expect(throws: BlahError.invalidProfile) {
-      try await accept(Case(old: old, succession: succession, key: p384, new: new))
+    let keys = try await [seed.identityKey(.mlDSA65, using: backend),
+      IdentityPrivateKey.restored(.p384, using: backend)]
+    for key in keys {
+      let succession = try await IdentitySuccession(
+        from: seed.identityKey(matching: old.identityKey, using: backend), to: key)
+      let new = try await successor(.init(succeeding: old, homeDC: dc), identityKey: key)
+      await #expect(throws: BlahError.invalidProfile) {
+        try await accept(Case(old: old, succession: succession, key: key, new: new))
+      }
     }
   }
 

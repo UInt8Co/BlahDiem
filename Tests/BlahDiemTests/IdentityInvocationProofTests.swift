@@ -14,7 +14,7 @@ import Testing
   @Test func blahIdentitiesUsePostQuantumKeysForSeparatePurposes() async throws {
     let alice = try await identity()
     let identityKey = alice.profile.identityKey.key, deviceKey = alice.deviceKey.publicKey.key
-    #expect(identityKey.purpose == .identity && identityKey.algorithm == .mlDSA65)
+    #expect(identityKey.purpose == .identity && identityKey.algorithm == .mlDSA87)
     #expect(deviceKey.purpose == .device && deviceKey.algorithm == .mlDSA65)
     let consent = try await alice.prove(OAuthConsentChallenge.sample(expiresAt: backend.now + 60))
     #expect(consent.deviceID == alice.deviceKey.publicKey.id)

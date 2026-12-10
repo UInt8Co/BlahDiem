@@ -13,7 +13,7 @@ import Testing
   func user(identity: PublicKey.Algorithm, device: PublicKey.Algorithm) async throws
     -> BasicIdentity<UserProfile>
   {
-    let identityKey: IdentityPrivateKey = if identity == .mlDSA65 {
+    let identityKey: IdentityPrivateKey = if identity == .mlDSA87 {
       try await .generate(using: backend)
     } else { try await .restored(identity, using: backend) }
     let deviceKey: DevicePrivateKey = if device == .mlDSA65 {
@@ -51,11 +51,11 @@ import Testing
   }
 
   @Test func refusesALegacyDeviceOfACurrentIdentity() async throws {
-    try await expectRefusedAtTheCutoff(user(identity: .mlDSA65, device: .p256))
+    try await expectRefusedAtTheCutoff(user(identity: .mlDSA87, device: .p256))
   }
 
   @Test func refusesALegacySigningDeviceEvenWhenTheProfileIsCurrent() async throws {
-    let alice = try await user(identity: .mlDSA65, device: .mlDSA65)
+    let alice = try await user(identity: .mlDSA87, device: .mlDSA65)
     let p256 = try await DevicePrivateKey.restored(.p256, using: backend).publicKey
     try alice.profile.requireCurrentAlgorithms(at: LegacyCutoff.time - 1, signer: p256)
     #expect(throws: BlahError.legacyAlgorithm) {
@@ -64,8 +64,8 @@ import Testing
   }
 
   @Test func currentAlgorithmsPassAfterTheCutoff() async throws {
-    for (identity, device) in [(PublicKey.Algorithm.mlDSA65, PublicKey.Algorithm.mlDSA65),
-      (.mlDSA65, .p384), (.p384, .p384)]
+    for (identity, device) in [(PublicKey.Algorithm.mlDSA87, PublicKey.Algorithm.mlDSA65),
+      (.mlDSA87, .p384), (.mlDSA65, .mlDSA65), (.p384, .p384)]
     {
       let backend = TestBackend(now: LegacyCutoff.time - 1)
       let alice = try await LegacyCutoffTests(backend: backend).user(identity: identity, device: device)

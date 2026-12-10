@@ -79,7 +79,7 @@ export type DCSetupInput = Omit<DCSetupRequest, 'data' | 'profile' | 'profileLif
   deviceLifetime?: number;
   /** IDs to prune after enrolling the fresh setup device. */
   removeDevices?: (Uint8Array | number[])[];
-  /** With `profile`: return the successor DC's first profile, the seed's ML-DSA-65 identity
+  /** With `profile`: return the successor DC's first profile, the seed's ML-DSA-87 identity
    * with the `seeds.succession` record at key 6, instead of renewing. */
   succeed?: boolean;
 };
@@ -114,7 +114,7 @@ export interface DiemClient {
   deviceLink: DeviceLink<[response: Uint8Array | number[], expectedDC: Uint8Array | number[]],
     DeviceLinkOpened, DeviceLinkApproval>;
   /** create/enroll/inspect/renew/account/home/domains/addDevice/removeDevice/prove/succeed/repoint.
-   * succeed signs the successor's first profile (crypto holds the ML-DSA-65 successor) from
+   * succeed signs the successor's first profile (crypto holds the ML-DSA-87 successor) from
    * the predecessor's `profile`, homed at `dc`. prove takes the connected DC's `dcProfile`
    * to answer it from a home naming its predecessor, before `legacyCutoff`.
    * repoint follows the home DC's re-key: from the successor `dcProfile` fetched at

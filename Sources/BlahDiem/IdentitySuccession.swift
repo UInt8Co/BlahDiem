@@ -93,7 +93,7 @@ extension IdentitySuccession {
   /// It requires, at `time`:
   /// - a hosted predecessor whose identity key is this record's Ed25519 predecessor, before
   ///   ``LegacyCutoff`` (from it, ``BlahError/legacyAlgorithm``);
-  /// - a successor profile of the same kind whose identity key is this record's ML-DSA-65
+  /// - a successor profile of the same kind whose identity key is this record's ML-DSA-87
   ///   successor, that verifies and is valid at `time`, whose
   ///   ``HostedContent/predecessor`` is the predecessor's ID and whose devices are all
   ///   ML-DSA-65 or P-384 (else ``BlahError/invalidProfile``);
@@ -119,7 +119,7 @@ extension IdentitySuccession {
       self.predecessor.key.algorithm == .ed25519
     else { throw BlahError.invalidProfile }
     guard !LegacyCutoff.isClosed(at: time) else { throw BlahError.legacyAlgorithm }
-    guard successor.identityKey == self.successor, self.successor.key.algorithm == .mlDSA65,
+    guard successor.identityKey == self.successor, self.successor.key.algorithm == .mlDSA87,
       successor.content.kind == predecessor.content.kind,
       successor.content.predecessor == predecessor.id,
       successor.devices.allSatisfy({ [.mlDSA65, .p384].contains($0.device.key.algorithm) })

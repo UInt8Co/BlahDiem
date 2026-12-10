@@ -421,7 +421,7 @@ import Testing
     let seed = try IdentitySeed(entropy: Array(repeating: 8, count: 32))
     let linked = try await BasicIdentity<AnyBlahProfile>(
       .user(HostedContent(home: Fixture.home(account: 42), domains: [d("link.example")])),
-      identityKey: seed.identityKey(.mlDSA65, using: backend),
+      identityKey: seed.identityKey(.mlDSA87, using: backend),
       deviceKey: .generate(using: backend), using: backend)
     let recipient = try await DeviceLinkRequest.makeRecipientKey(using: backend)
     let sealed = try await seed.sealed(to: recipient.publicKey, identity: linked.profile.identityKey,

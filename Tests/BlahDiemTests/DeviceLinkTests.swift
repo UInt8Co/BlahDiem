@@ -16,7 +16,7 @@ import Testing
   {
     let content = HostedContent(home: home, domains: [domain])
     return try await BasicIdentity(user ? .user(content) : .bot(content),
-      identityKey: seed.identityKey(.mlDSA65, using: backend),
+      identityKey: seed.identityKey(.mlDSA87, using: backend),
       deviceKey: .generate(using: backend), using: backend)
   }
 
@@ -24,7 +24,7 @@ import Testing
     let recipient = try await DeviceLinkRequest.makeRecipientKey(using: backend)
     let request = try await DeviceLinkRequest(
       device: DevicePrivateKey.generate(using: backend).publicKey,
-      recipient: recipient.publicKey, label: "Desktop", verifies: [.mlDSA65])
+      recipient: recipient.publicKey, label: "Desktop", verifies: [.mlDSA65, .mlDSA87])
     return (request, recipient, try DeviceLinkCode(requestDigest: request.digest, secret: secret))
   }
 
@@ -172,14 +172,14 @@ extension DeviceLinkTests {
       let recipient = try await backend.makeEncryptionKey(.xWing, restoring: recipientSecret)
       let device = try DevicePrivateKey(await backend.makePrivateKey(.p384, for: .device, restoring: deviceSecret))
       let seed = try IdentitySeed(entropy: entropy)
-      let root = try await seed.identityKey(.mlDSA65, using: backend)
+      let root = try await seed.identityKey(.mlDSA87, using: backend)
       let signer = try DevicePrivateKey(await backend.makePrivateKey(.p384, for: .device, restoring: signerSecret))
       var alice = try await BasicIdentity<AnyBlahProfile>(
         .user(HostedContent(home: Fixture.home(account: 42), domains: [domain])),
         identityKey: root, deviceKey: signer, using: backend)
       // The algorithms a web joiner verifies.
       let request = try DeviceLinkRequest(device: device.publicKey, recipient: recipient.publicKey,
-        label: "Interop desktop", verifies: [.ed25519, .p256, .mlDSA65, .p384])
+        label: "Interop desktop", verifies: [.ed25519, .p256, .mlDSA65, .p384, .mlDSA87])
       let code = try DeviceLinkCode(requestDigest: request.digest, secret: secret)
       try await alice.add(device.publicKey)
       let metadata: [UInt8] = [0xa1, 0x18, 0x63, 0x43, 0, 255, 128] // Opaque future application metadata.
@@ -201,7 +201,7 @@ extension DeviceLinkTests {
     try await openFixtures(native: "device-link-native.json", browser: "device-link-browser.json")
   }
 
-  /// The pair generated before X-Wing-only linking and ML-DSA-65 identities (an Ed25519
+  /// The pair generated before X-Wing-only linking and post-quantum identities (an Ed25519
   /// identity with P-256 devices), frozen: links made then still open.
   @Test func legacyNativeBrowserFixtures() async throws {
     try await openFixtures(native: "device-link-native-legacy.json",

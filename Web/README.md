@@ -25,9 +25,10 @@ Bytes are arrays of integers from 0 to 255; the adapter also accepts `Uint8Array
 64-bit identifiers use decimal strings. Operation times use safe integer Unix seconds.
 Each asynchronous operation retains its own crypto backend.
 The crypto object's keys name their algorithms by length, as in Diem: new identities are
-ML-DSA-65 (`seeds.identity`) and new devices ML-DSA-65 or P-384 (`deviceKeys.generate`). A
+ML-DSA-87 (`seeds.identity`) and new devices ML-DSA-65 or P-384 (`deviceKeys.generate`). A
 legacy Ed25519 identity restored from its seed, or a stored P-256 device, still signs until
-the [legacy cutoff](#legacy-cutoff).
+the [legacy cutoff](#legacy-cutoff). An ML-DSA-65 identity is current and verifies, but none
+is issued.
 Operations reject with an `Error` whose message is a `BlahError` case name (`invalidProfile`,
 `invalidName`, `wrongHome`, `invalidChallenge`, `challengeExpired`, `wrongNamespace`,
 `invalidDeviceLink`, `legacyAlgorithm`) or else Diem's code.
@@ -72,7 +73,7 @@ itself as account 777000. DC creation uses `dcSetup`; changing its account or ho
 
 `succeed` signs the first profile of the identity that succeeds a legacy one (see
 [Replacing a legacy identity](#replacing-a-legacy-identity)): `profile` is the predecessor's
-verified profile and the crypto object holds the successor, the seed's ML-DSA-65 identity
+verified profile and the crypto object holds the successor, the seed's ML-DSA-87 identity
 (from `seeds.succession`) with a new ML-DSA-65 or P-384 device. The result keeps the kind,
 domains, home epoch and account, is homed at `dc` (the home DC's current ID) and names the
 predecessor at key 2 of Blah's map, which later revisions keep. Any other predecessor or
@@ -90,10 +91,11 @@ successor algorithm, or a DC or application profile, is `invalidProfile`.
   `devices.find(device => device.current)`. No server device is created or certified.
   Pass `seed` (32 entropy bytes) and `device` from `deviceKeys.generate()`.
   Omit `profile` to create, or pass the existing profile to renew. A new DC is the seed's
-  ML-DSA-65 identity; an existing one renews with the identity its seed restores (a legacy
+  ML-DSA-87 identity; an existing one renews with the identity its seed restores (a legacy
   DC stays Ed25519 until it succeeds). With `succeed: true` and the existing profile,
-  `dcSetup` instead returns the successor DC's first profile: the seed's ML-DSA-65 identity,
+  `dcSetup` instead returns the successor DC's first profile: the seed's ML-DSA-87 identity,
   carrying the `seeds.succession` record at key 6 of Blah's map and certifying only `device`.
+  Only a legacy Ed25519 DC succeeds; any other predecessor is `invalidProfile`.
   Renewals of the successor keep that record unchanged; a second succession is refused. Renewal enrolls the
   provided fresh device and optionally prunes the device IDs in `removeDevices`.
   Only the public signed profile is uploaded. The ephemeral setup device is forgotten
@@ -191,7 +193,7 @@ Recovery of a legacy identity restores Ed25519 from the same words: pass the
 
 ### Replacing a legacy identity
 
-Before the cutoff, a hosted identity moves from its seed's Ed25519 identity to its ML-DSA-65
+Before the cutoff, a hosted identity moves from its seed's Ed25519 identity to its ML-DSA-87
 one, in this order:
 
 1. `const {record, successor} = await diem.seeds.succession(entropy, info.identityKey)`.
@@ -231,7 +233,7 @@ const opened = await diem.deviceLink.open(session, response, expectedDC);
 ```
 
 The joining device is ML-DSA-65 or P-384 and its recipient X-Wing, as in Diem; it verifies
-Ed25519, P-256, ML-DSA-65 and P-384. Responses take Diem's limits (262,144 bytes; the grant's
+Ed25519, P-256, ML-DSA-65, P-384 and ML-DSA-87. Responses take Diem's limits (262,144 bytes; the grant's
 profile 260,992).
 Seed transfer is opt-in; the approval toggle defaults off. Metadata is opaque application
 bytes, at most 16 KiB, allowed only with seed transfer; it travels as bytes in the grant's
@@ -338,7 +340,7 @@ from the repository root with `BLAH_DEVICE_LINK_GENERATE=1 swift test --filter n
 its request is deterministic, matching what the browser makes under the fixed random
 draws of `tests/device-link-fixture-crypto.js`. Then rebuild and regenerate the browser
 fixture with `BLAH_DEVICE_LINK_GENERATE=1 node test.mjs chromium webkit`. The fixtures use an
-ML-DSA-65 identity and fixed P-384 devices. `tests/device-link-native-legacy.json` and
+ML-DSA-87 identity and fixed P-384 devices. `tests/device-link-native-legacy.json` and
 `tests/device-link-browser-legacy.json` are the frozen pair from before X-Wing-only linking
 (an Ed25519 identity with P-256 devices), which the root package still opens.
 Diem's web tests cover the generic runtime.

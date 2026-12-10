@@ -123,7 +123,7 @@ JavaScriptEventLoop.installGlobalExecutor()
       else { throw BlahError.invalidProfile }
       let backend = BrowserBackend(now: now, crypto: crypto)
       // The crypto object's keys, held in JavaScript, name their algorithms by length: new
-      // identities are ML-DSA-65 and devices ML-DSA-65 or P-384, while a restored legacy
+      // identities are ML-DSA-87 and devices ML-DSA-65 or P-384, while a restored legacy
       // identity or stored P-256 device still signs (`restoring: nil` uses the key as held,
       // where the generating overload refuses legacy algorithms); proofs end at the cutoff.
       let deviceKey = try await DevicePrivateKey(
@@ -138,11 +138,11 @@ JavaScriptEventLoop.installGlobalExecutor()
       if input.operation == "succeed" {
         // The successor's first profile: the verified predecessor's kind, domains, home epoch
         // and account, homed at `dc` (the home DC's current ID) and naming the predecessor.
-        // Only an Ed25519 identity is succeeded, by an ML-DSA-65 one; the home DC accepts it.
+        // Only an Ed25519 identity is succeeded, by an ML-DSA-87 one; the home DC accepts it.
         let predecessor = try await AnyBlahProfile(verifying: input.profile, using: backend)
         guard let identityKey else { throw DiemError.identityKeyRequired }
         guard predecessor.identityKey.key.algorithm == .ed25519,
-          identityKey.publicKey.key.algorithm == .mlDSA65,
+          identityKey.publicKey.key.algorithm == .mlDSA87,
           !deviceKey.publicKey.key.algorithm.isLegacy
         else { throw BlahError.invalidProfile }
         identity = try await BasicIdentity(AnyBlahProfile.Content(succeeding: predecessor, homeDC: dc),

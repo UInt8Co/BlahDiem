@@ -52,7 +52,7 @@ import JavaScriptKit
     let backend = BrowserBackend(now: now, crypto: crypto)
     guard case .dc(var content) = try AnyBlahProfile.Content(fields: ProfileFields(encoding: input.data))
     else { throw BlahError.invalidProfile }
-    // The keys' lengths name their algorithms: a new DC is ML-DSA-65, and an existing one
+    // The keys' lengths name their algorithms: a new DC is ML-DSA-87, and an existing one
     // renews with the identity its seed restores until it succeeds.
     let identityKey = try await IdentityPrivateKey(
       backend.makePrivateKey(backend.signingAlgorithm(role: "identity"), for: .identity, restoring: nil))
@@ -62,11 +62,13 @@ import JavaScriptKit
     guard !removals.contains(deviceKey.publicKey.id) else { throw DiemError.identityMismatch }
     let identity: BasicIdentity<DCProfile>
     if let encoding = input.succession {
-      // The successor's first profile: a new identity whose record names the old one.
+      // The successor's first profile: a new identity whose record names the old one. Only
+      // an Ed25519 DC is succeeded, by an ML-DSA-87 one.
       guard let profile = input.profile, removals.isEmpty, content.succession == nil,
-        !deviceKey.publicKey.key.algorithm.isLegacy
+        identityKey.publicKey.key.algorithm == .mlDSA87, !deviceKey.publicKey.key.algorithm.isLegacy
       else { throw BlahError.invalidProfile }
       let old = try DCProfile(encoding: profile)
+      guard old.identityKey.key.algorithm == .ed25519 else { throw BlahError.invalidProfile }
       let succession = try await IdentitySuccession(verifying: encoding, using: backend)
       guard succession.predecessor == old.identityKey, succession.successor == identityKey.publicKey
       else { throw DiemError.identityMismatch }

@@ -376,8 +376,8 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
     'DC revocation advances generation and preserves the revision chain');
   const full = decode(created.profile), template = decode(decode(full[3][0])[0]);
   // One capacity fixture, rather than publishing every intermediate device count. Under an
-  // ML-DSA-65 identity Diem's 262,144-byte record bound, not the nominal 128 devices, limits
-  // a profile: it holds about 70 P-384 devices.
+  // ML-DSA-87 identity Diem's 262,144-byte record bound, not the nominal 128 devices, limits
+  // a profile: it holds about 53 P-384 devices.
   let fullProfile = encode(full);
   for(;;) {
     const message = bytes(encode({...template, 4: deviceKey(await p384())}));
@@ -386,7 +386,7 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
     if(next.length > 262_144) { full[3].pop(); break; }
     fullProfile = next;
   }
-  check(full[3].length > 60 && full[3].length < 128, 'An ML-DSA-65 profile is bounded by bytes');
+  check(full[3].length > 45 && full[3].length < 128, 'An ML-DSA-87 profile is bounded by bytes');
   await publicInfo(fullProfile);
   const atCapacity = await diem.dcSetup({...input, profile: fullProfile, device: freshDevice,
     now: base.now + 10, removeDevices: [fromHex(created.devices[0].id)]});

@@ -28,13 +28,14 @@ export const twinP256 = raw => twin(curves[65], raw);
 export const normalizeP256 = raw => normalize(curves[65], raw);
 export const normalizeP384 = raw => normalize(curves[97], raw);
 
-// ML-DSA-65 needs the runtime's `diem.verify`; `backend(diem)` installs it.
-let mlDSA = async() => { throw new Error('No ML-DSA-65 verifier installed'); };
+// ML-DSA needs the runtime's `diem.verify`; `backend(diem)` installs it.
+let mlDSA = async() => { throw new Error('No ML-DSA verifier installed'); };
 
-/** Independent Ed25519, P-256 and P-384 verification (low-S only); ML-DSA-65 through Diem. */
+/** Independent Ed25519, P-256 and P-384 verification (low-S only); ML-DSA-65 and ML-DSA-87
+ * through Diem. */
 export async function verify(key, message, signature) {
   const sig = new Uint8Array(signature), raw = new Uint8Array(key), curve = curves[raw.length];
-  if(raw.length === 1952) return mlDSA(raw, message, sig);
+  if(raw.length === 1952 || raw.length === 2592) return mlDSA(raw, message, sig);
   if(raw.length === 32) {
     const publicKey = await crypto.subtle.importKey('raw', raw, 'Ed25519', false, ['verify']);
     return crypto.subtle.verify('Ed25519', publicKey, sig, new Uint8Array(message));
@@ -54,8 +55,8 @@ export async function sign(key, message) {
   return normalize(curve, await crypto.subtle.sign({name, hash: curve.hash}, key, data));
 }
 
-const keyLength = {1: 32, 5: 1952};
-/** The raw key of a Diem identity encoding (Ed25519 or ML-DSA-65). */
+const keyLength = {1: 32, 5: 1952, 8: 2592};
+/** The raw key of a Diem identity encoding (Ed25519, ML-DSA-65 or ML-DSA-87). */
 export const rawIdentityKey = encoding => encoding.slice(-keyLength[encoding[16]]);
 
 export function signers(identity, device) {
@@ -67,7 +68,7 @@ export function signers(identity, device) {
   };
 }
 
-/** A seed-derived ML-DSA-65 identity with one generated (ML-DSA-65 or P-384) device. */
+/** A seed-derived ML-DSA-87 identity with one generated (ML-DSA-65 or P-384) device. */
 export async function backend(diem) {
   mlDSA = diem.verify;
   const seed = diem.seeds.generate().entropy;

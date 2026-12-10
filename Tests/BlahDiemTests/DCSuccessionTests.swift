@@ -20,7 +20,7 @@ import Testing
     var new: BasicIdentity<DCProfile>
   }
 
-  /// A seed-derived Ed25519 DC and its ML-DSA-65 successor, renewing the same fields.
+  /// A seed-derived Ed25519 DC and its ML-DSA-87 successor, renewing the same fields.
   func rekey() async throws -> DC {
     let seed = try IdentitySeed.generate(using: backend)
     let old = try await DCProfile(publishing: content,

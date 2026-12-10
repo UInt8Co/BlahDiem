@@ -38,7 +38,7 @@ export async function run() {
   try {
     const inspected = await diem.deviceLink.inspect(vector.parameter, bytes(vector.request));
     equal(inspected.device, decode(vector.request)[2], 'O inspects the exact device');
-    equal(inspected.verifies, [1, 2, 5, 7], 'O sees verification algorithms');
+    equal(inspected.verifies, [1, 2, 5, 7, 8], 'O sees verification algorithms');
     check(inspected.label === 'Interop desktop', 'O sees requested label');
     for(const [response, transfers] of [[vector.response, true], [vector.deviceOnlyResponse, false]]) {
       const begun = await nativeRecipientSession(diem, vector);

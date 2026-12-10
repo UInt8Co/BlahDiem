@@ -63,8 +63,8 @@ export async function createDiem(wasmURL = new URL('./diem.wasm', import.meta.ur
       if(!validTime(input?.now) || (input.succeed != null && typeof input.succeed !== 'boolean') ||
         (input.succeed && input.profile == null)) throw new TypeError('Invalid DC setup request');
       const profile = input.profile == null ? null : bytes(input.profile, 'profile');
-      // An existing DC keeps the identity its seed restores (Ed25519 or ML-DSA-65) until it
-      // succeeds to the seed's ML-DSA-65 identity; a new one is ML-DSA-65.
+      // An existing DC keeps the identity its seed restores (Ed25519) until it succeeds to
+      // the seed's ML-DSA-87 identity; a new one is ML-DSA-87.
       const existing = profile && (await exports.verifyProfile(profile, input.now, {verify: diem.verify})).identityKey;
       let identity, succession = null;
       if(input.succeed) ({record: succession, successor: identity} = await diem.seeds.succession(input.seed, existing));

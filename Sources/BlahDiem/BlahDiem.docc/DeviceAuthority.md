@@ -23,7 +23,8 @@ profile content and every Blah proof; an encryption key receives HPKE-sealed sec
 A DC's ``DCProfile/transportPublicKey`` is a separate RSA key for MTProto key exchange,
 never a Diem key, and is not post-quantum.
 
-New identities derive an ML-DSA-65 identity key from the seed. Device keys are created
+New identities, including successors, derive an ML-DSA-87 identity key from the seed. A
+stored ML-DSA-65 identity key still verifies, though none was issued. Device keys are created
 by the platform: an ML-DSA-65 Secure Enclave key on Apple platforms from OS 26, an
 ML-DSA-65 Android Keystore key, or a P-384 one where the Keystore has no ML-DSA, and a
 non-extractable WebCrypto ML-DSA-65 key where the browser has one, P-384 otherwise.
@@ -210,7 +211,7 @@ case separately. Planning is only a discovery hint; the host decides ownership.
 ## Replacing an identity key
 
 An identity ID is the digest of its key, so moving a seed-derived Ed25519 identity to the
-seed's ML-DSA-65 key makes a new identity. Diem's `IdentitySuccession` records that both
+seed's ML-DSA-87 key makes a new identity. Diem's `IdentitySuccession` records that both
 keys signed; it carries no authority of its own, so for a hosted identity (user, bot,
 channel, community or sticker set) the predecessor's home DC decides, and only it.
 
@@ -234,7 +235,7 @@ The holder of the seed:
 `IdentitySuccession.accept(from:to:at:dc:dcSuccession:using:)` is the DC's check of the
 record against the profile it stores and the successor profile it fetched. It requires an
 Ed25519 predecessor that is the stored profile's key, before ``LegacyCutoff`` (from it,
-``BlahError/legacyAlgorithm``); an ML-DSA-65 successor that is the successor profile's
+``BlahError/legacyAlgorithm``); an ML-DSA-87 successor that is the successor profile's
 key; a successor profile of the same kind that verifies now, names the predecessor at key
 2 and certifies only ML-DSA-65 or P-384 devices (else ``BlahError/invalidProfile``); and a
 successor home active at this DC's current ID with the predecessor's epoch and allocated
@@ -249,9 +250,10 @@ revision of the successor that drops or changes key 2 is an invalid transition.
 
 A DC has no home to accept its succession. The operator derives both keys from the
 recovery words and signs the successor's first `DCProfile`: the fields a renewal would sign,
-by a new non-legacy device, plus the record at key 6. The DC accepts it once, before the
-cutoff, when the record's predecessor is its installed identity, and from then on serves the
-new profile and issues every challenge with the new ID. Its own account, 777000 in epoch 1,
+by a new non-legacy device, plus the record at key 6. Only an Ed25519 DC succeeds, to its
+seed's ML-DSA-87 key. The DC accepts it once, before the cutoff, when the record's
+predecessor is its installed identity, and from then on serves the new profile and issues
+every challenge with the new ID. Its own account, 777000 in epoch 1,
 follows the profile's ID without a rule of its own: number, epoch and alias stay. The
 client namespace hashes the DC ID, so it changes; the namespace generation does not, since
 the database is the same.
@@ -271,7 +273,7 @@ the database is the same.
   revision re-pointing its home at the same epoch and account, which the DC takes as the
   same hosting.
 
-Applications have no succession: none had a legacy identity, new ones are ML-DSA-65 from
+Applications have no succession: none had a legacy identity, new ones are ML-DSA-87 from
 the start, and an ``ApplicationProfile`` has no field for a record (its key 8 is an unknown
 key). From ``LegacyCutoff`` a legacy application profile is refused outright (see
 <doc:DeviceAuthority#Legacy-cutoff>).
@@ -337,6 +339,6 @@ Still accepted:
   and history still display and a recorded succession can be checked later;
 - a DC succession recorded before the cutoff, followed after it by a client that was
   offline over it;
-- P-384 and ML-DSA-65 keys, and linking a device into any identity.
+- P-384, ML-DSA-65 and ML-DSA-87 keys, and linking a device into any identity.
 
 A legacy application profile has no successor and no grace: from the cutoff it is refused.

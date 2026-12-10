@@ -45,7 +45,7 @@ export async function exerciseSuccession({diem, check, rejects}) {
   const cutoff = diem.legacyCutoff, now = cutoff - 86_400;
   check(cutoff === 1798761600, 'The runtime exposes the legacy cutoff');
   const verifier = {verify: (await import('./signers.js')).verify};
-  // A legacy DC published before the ML-DSA-65 default.
+  // A legacy DC published before post-quantum identities.
   const seed = diem.seeds.generate().entropy, legacy = await legacyIdentity(diem, seed);
   const blah = {0: 5, 2: [{0: 'dc.example.org', 1: 443, 2: true, 3: 1, 4: '/apiws'}],
     3: [{0: 'dc.example.org', 1: 8443, 2: true, 3: 0, 4: null}], 4: 'transport-public-key', 5: 1};
@@ -55,13 +55,13 @@ export async function exerciseSuccession({diem, check, rejects}) {
   check(oldInfo.pin === legacy.id && oldInfo.predecessor === null, 'A legacy DC is adopted before the cutoff');
   await rejectsWith(() => diem.verifyDCProfile('dc.example.org', old, cutoff, verifier), 'legacyAlgorithm');
   check((await diem.verifyProfile(old, cutoff, verifier)).id === legacy.id, 'A stored legacy DC profile still verifies');
-  // It renews with the identity its seed restores, then succeeds to the seed's ML-DSA-65 identity.
+  // It renews with the identity its seed restores, then succeeds to the seed's ML-DSA-87 identity.
   const setup = {data, seed, now, device: await p384()};
   const renewed = await diem.dcSetup({...setup, profile: old, now: now + 10});
   check(renewed.id === legacy.id, 'A legacy DC renews with its restored identity');
   const successor = await diem.dcSetup({...setup, profile: renewed.profile, now: now + 20, succeed: true});
   const mlDSA = await diem.seeds.identity(seed);
-  check(successor.id === mlDSA.id && successor.id !== legacy.id, 'The successor DC is the seed\'s ML-DSA-65 identity');
+  check(successor.id === mlDSA.id && successor.id !== legacy.id, 'The successor DC is the seed\'s ML-DSA-87 identity');
   const record = decode(decode(decode(successor.profile)[4])[0])['com.blahim'][6];
   const verified = await diem.verifyIdentitySuccession(record, verifier);
   check(verified.predecessor === legacy.id && verified.successor === successor.id, 'The successor carries its record at key 6');
@@ -129,7 +129,7 @@ export async function exerciseSuccession({diem, check, rejects}) {
   profile = repointed.profile;
   check((await prove(cutoff, {dcProfile: undefined})).proof.length > 0, 'A re-pointed home proves after the cutoff');
 
-  // A legacy hosted identity succeeds to its seed's ML-DSA-65 identity, homed at the new DC ID.
+  // A legacy hosted identity succeeds to its seed's ML-DSA-87 identity, homed at the new DC ID.
   const legacyUser = signers(legacy, await p384());
   const hosted = {...request, dc: fromHex(successor.id)};
   let predecessor = (await diem.identityOperation({...hosted, operation: 'create', profile: []}, legacyUser)).profile;
