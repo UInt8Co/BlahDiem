@@ -8,7 +8,7 @@ let package = Package(
     .library(name: "BlahDiem", targets: ["BlahDiem"]),
   ],
   dependencies: [
-    .package(url: "https://github.com/UInt8Co/diem.git", revision: "ab7c597cd59449d118930e64c501f6dea854df10"),
+    .package(url: "https://github.com/UInt8Co/diem.git", revision: "793c7eca819756fa0c4b566b279d1888f9eed09e"),
     .package(url: "https://github.com/apple/swift-docc-plugin", exact: "1.5.0"),
   ],
   targets: [
