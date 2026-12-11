@@ -60,7 +60,7 @@ try {
       assert.equal(result.realm, 'worker');
       console.log(`PASS ${engine.name()} Blah operations ${shared ? 'SharedWorker' : 'DedicatedWorker'}`);
     }
-    console.log(`PASS ${engine.name()} Window, DedicatedWorker and SharedWorker: Blah identity operations on all hosted kinds, Blah profile and application verification, all challenge/proof kinds, DC setup/recovery and discovery, seed recovery, Blah device links with metadata, hosting through Blah's runtime, concurrent signers and rejection.`);
+    console.log(`PASS ${engine.name()} Window, DedicatedWorker and SharedWorker: Blah identity operations on all hosted kinds and applications, Blah profile and application verification, all challenge/proof kinds, DC setup/recovery and discovery, seed recovery, Blah device links with metadata, hosting through Blah's runtime, concurrent signers and rejection.`);
     await (await import('./tests/device-link-runner.mjs')).runDeviceLinkTests(page, engine.name());
     await browser.close(); browser = undefined;
   }

@@ -84,11 +84,12 @@ for(const name of ['diem.js', 'device-link-worker.js', 'diem.wasm', 'diem.d.ts',
 // Ed25519 and P-384 public derivation. The worker also derives public identity keys when checking transferred seeds,
 // and carries X-Wing (ML-KEM-768) for device links, with a single @noble/curves and
 // @noble/hashes (see pnpm-workspace.yaml). Both bundles carry the BridgeJS glue for every
-// export. Measured with Diem 793c7ec: WASM 723,564 bytes (br 224,238), diem.js 162,396 (Diem's
-// client derives ML-DSA-87 identities in JavaScript) and the worker 166,724. The WASM
-// varies by a few hundred compressed bytes between otherwise identical builds.
-if(files['diem.wasm'].bytes > 725_000 || files['diem.wasm.br'].bytes > 226_000 ||
-  files['diem.js'].bytes > 163_700 || files['device-link-worker.js'].bytes > 168_100) {
+// export. Measured with Diem 793c7ec and application identityOperation: WASM 737,202 bytes
+// (br 229,637), diem.js 164,910 (Diem's client derives ML-DSA-87 identities in JavaScript)
+// and the worker 166,710. The WASM varies by a few hundred compressed bytes between otherwise
+// identical builds.
+if(files['diem.wasm'].bytes > 745_000 || files['diem.wasm.br'].bytes > 232_000 ||
+  files['diem.js'].bytes > 166_600 || files['device-link-worker.js'].bytes > 168_100) {
   throw new Error('Web artifact exceeds its size budget; inspect before releasing.');
 }
 const source = {repository: 'https://github.com/UInt8Co/BlahDiem',

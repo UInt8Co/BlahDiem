@@ -1,9 +1,9 @@
 // Blah's runtime: Diem's web client (diem-web.d.ts, from the pinned diem checkout) plus
 // Blah's operations. Generic declarations are Diem's; see its Web/README.md.
-import type {IdentityRequest, IdentityResult, DCSetupRequest, DCSetupResult, DCDiscoveryResult, ChallengeInfo} from './bridge-js';
+import type {IdentityRequest, IdentityResult as BridgeIdentityResult, DCSetupRequest, DCSetupResult, DCDiscoveryResult, ChallengeInfo} from './bridge-js';
 import type {CryptoBackend, DeviceKey, DeviceLink, DeviceLinkOpened as BaseDeviceLinkOpened,
   Hosting, Seeds, IdentitySuccessionInfo} from './diem-web';
-export type {IdentityRequest, IdentityResult, DeviceInfo, DCSetupRequest, DCSetupResult, DCDiscoveryResult, ChallengeInfo} from './bridge-js';
+export type {IdentityRequest, DeviceInfo, DCSetupRequest, DCSetupResult, DCDiscoveryResult, ChallengeInfo} from './bridge-js';
 export type {CryptoBackend, DeviceKey, SeedIdentity, DeviceLinkSession, DeviceLinkInspection,
   HostingHTTPRequest, HostingHTTPResponse, HostingTransport, HostingPuzzle, HostingSolver,
   HostingTarget, HostingPolicy, HostingNamesPolicy, HostingPlanName, HostingPublished,
@@ -17,13 +17,19 @@ export type BlahErrorCode = 'invalidProfile' | 'invalidName' | 'wrongHome' | 'in
   | 'challengeExpired' | 'wrongNamespace' | 'invalidDeviceLink' | 'legacyAlgorithm';
 
 /** The runtime normalizes omitted optional values and typed byte arrays before BridgeJS. */
-type OptionalIdentityField = 'account' | 'device' | 'challenge' | 'query' | 'keyID' | 'sessionID' | 'expiresAt'
+type OptionalIdentityField = 'dc' | 'dcDomain' | 'generation' | 'profile'
+  | 'account' | 'device' | 'challenge' | 'query' | 'keyID' | 'sessionID' | 'expiresAt'
   | 'challengeKind' | 'approvedChallenge' | 'domains' | 'fields' | 'actorProfile' | 'dcProfile'
-  | 'profileLifetime' | 'deviceLifetime';
+  | 'application' | 'profileLifetime' | 'deviceLifetime';
 type InputValue<T> = T extends number[] ? number[] | Uint8Array : T;
-type IdentityInputFields = {[K in keyof IdentityRequest]: InputValue<IdentityRequest[K]>};
+type IdentityInputFields = {[K in keyof IdentityRequest]: K extends 'application'
+  ? ApplicationInput | null : InputValue<IdentityRequest[K]>};
 export type IdentityInput = Omit<IdentityInputFields, OptionalIdentityField>
   & Partial<{[K in OptionalIdentityField]: IdentityInputFields[K] | undefined}>;
+export type IdentityResult = Omit<BridgeIdentityResult, 'application'> & {
+  /** Decoded content; non-null exactly when the operated profile is an `application`. */
+  application: ApplicationInfo | null;
+};
 
 /** Verified public facts. All integers are exact decimal strings; IDs are lowercase hex. */
 export interface ProfileInfo {
@@ -64,6 +70,26 @@ export interface ApplicationInfo {
     webPush: {proxyURL: string; vapidPublicKey: number[]} | null;
   } | null;
   versions: string[] | null;
+}
+/** Application content passed to `identityOperation` for `kind: 'application'` on `create`
+ * or `update`. `ApplicationInfo` values returned by `verifyProfile` or `identityOperation`
+ * are directly assignable. */
+export interface ApplicationInput {
+  name: string;
+  downloadURL?: string | null;
+  bot?: {id: string; dc: string} | null;
+  oauth?: {
+    publicClient: boolean;
+    redirectURIs: string[];
+    /** New content accepts only `ES384` (97-byte SEC1 P-384). */
+    clientKeys?: {keyID: string; algorithm: 'ES384' | 'EdDSA' | 'ES256'; publicKey: number[] | Uint8Array}[];
+  } | null;
+  push?: {
+    credentialsURL: string;
+    apns?: {topic: string; productionURL: string; sandboxURL: string} | null;
+    webPush?: {proxyURL: string; vapidPublicKey: number[] | Uint8Array} | null;
+  } | null;
+  versions?: string[] | null;
 }
 /** The public MTProto `api_id` (a safe integer at least 0x40000000) and 32-hex `api_hash`. */
 export interface ApplicationWirePair {apiID: number; apiHash: string}
@@ -113,7 +139,14 @@ export interface DiemClient {
   /** `open(session, response, expectedDC)`: expectedDC is the connected DC's 32-byte identity. */
   deviceLink: DeviceLink<[response: Uint8Array | number[], expectedDC: Uint8Array | number[]],
     DeviceLinkOpened, DeviceLinkApproval>;
-  /** create/enroll/inspect/renew/account/home/domains/addDevice/removeDevice/prove/succeed/repoint.
+  /** create/enroll/inspect/renew/update/account/home/domains/addDevice/removeDevice/prove/succeed/repoint.
+   * For `kind: 'application'`, `dc`, `dcDomain` and `generation` may be omitted (and
+   * `profile` on `create`). `create` and `update` take `application` (optionally with
+   * `domains`) or raw canonical `ProfileFields` bytes in `fields` (never both, and
+   * `fields` cannot be combined with `domains`); `update` works with a device signer alone.
+   * `renew`, `enroll`, `addDevice` and `removeDevice` preserve stored fields verbatim;
+   * `account`, `home`, `repoint` and `prove` reject with `wrongHome`; `succeed` rejects
+   * with `invalidProfile`.
    * succeed signs the successor's first profile (crypto holds the ML-DSA-87 successor) from
    * the predecessor's `profile`, homed at `dc`. prove takes the connected DC's `dcProfile`
    * to answer it from a home naming its predecessor, before `legacyCutoff`.
@@ -123,7 +156,7 @@ export interface DiemClient {
    * same epoch and account (not a move, unlike `home`). Needs no identity seed.
    * enroll derives authority from the identity signer and certifies a fresh device.
    * create publishes the canonical `ProfileFields` encoding in `fields` when given (same
-   * shape as `dcSetup`'s `data`), instead of a new epoch-1 home at `dc`. */
+   * shape as `dcSetup`'s `data`), instead of a new epoch-1 home at `dc` for hosted kinds. */
   identityOperation(input: IdentityInput, crypto: CryptoBackend): Promise<IdentityResult>;
   dcSetup(input: DCSetupInput): Promise<DCSetupResult>;
   /** `pinned` is the DC identity ID (lowercase hex) the caller pinned; the result's `pin`

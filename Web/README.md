@@ -34,19 +34,23 @@ Operations reject with an `Error` whose message is a `BlahError` case name (`inv
 `invalidDeviceLink`, `legacyAlgorithm`) or else Diem's code.
 
 - `identityOperation` manages hosted `user`, `channel`, `community`, `bot` and
-  `stickerSet` identities. Specify `kind` and an operation: `create`, `enroll`, `inspect`, `renew`,
-  `account`, `home`, `domains`, `addDevice`, `removeDevice`, `prove`, `succeed` or `repoint`. Native profile rules validate
-  names, account numbers, homes and devices. `profileLifetime` and `deviceLifetime`
-  are positive integer seconds, defaulting to 180 days. Profile lifetime must not
-  exceed device lifetime. Results include ordered profile domains and profile/device validity intervals;
-  callers own renewal scheduling and publication. Renewal also extends the home
-  delegation to the device expiry.
-`create` normally publishes a new epoch-1 home at `dc` listing `domain`. With the optional
-`fields` bytes (canonical `ProfileFields`, the shape `dcSetup`'s `data` takes) it publishes
-exactly that content instead: its kind must equal `kind`, `domain` must be listed, and the
-home may carry any epoch and account; only the home's expiry is set to now plus
-`deviceLifetime`, as renewal does. The caller's crypto object chooses the device key, so
-reusing an existing device is the caller's choice.
+  `stickerSet` identities as well as unhosted `application` identities (and existing `dc`
+  profiles). Specify `kind` and an operation: `create`, `enroll`, `inspect`, `renew`,
+  `update`, `account`, `home`, `domains`, `addDevice`, `removeDevice`, `prove`, `succeed`
+  or `repoint`. Native profile rules validate names, account numbers, homes, application
+  content and devices. `profileLifetime` and `deviceLifetime` are positive integer seconds,
+  defaulting to 180 days. Profile lifetime must not exceed device lifetime. Results include
+  ordered profile domains, profile/device validity intervals and, for `application` profiles,
+  decoded `application` content (`null` for other kinds); callers own renewal scheduling
+  and publication. Renewal also extends the home delegation to the device expiry for hosted
+  kinds.
+`create` normally publishes a new epoch-1 home at `dc` listing `domain` (`profile` may be
+omitted on `create`). With the optional `fields` bytes (canonical `ProfileFields`, the shape
+`dcSetup`'s `data` takes) it publishes exactly that content instead: its kind must equal
+`kind`, `domain` must be listed, and for hosted kinds the home may carry any epoch and
+account while only the home's expiry is set to now plus `deviceLifetime`, as renewal does.
+The caller's crypto object chooses the device key, so reusing an existing device is the
+caller's choice.
 `dc` names the DC the caller is acting at. Inspection, renewal, domain and device changes
 work whichever DC hosts the identity; `namespace` is empty unless `dc` is its home. `prove`
 and `account` require `dc` to be the home and otherwise reject with `wrongHome`. Read the
@@ -62,10 +66,26 @@ home names `dc` at the same epoch and account: the same hosting, not a move. It 
 the device signer, so a device without the seed, or an identity that succeeded before its
 DC did, re-points this way; publish the revision as any other.
 `domains` replaces the ordered domain list under each kind’s native rules (a sticker
-set keeps exactly one). Every domain is a username
+set keeps exactly one; an application keeps `1` to `16`). Every domain of a hosted kind is a username
 candidate, and at least one domain remains. The caller republishes the signed revision
 at every listed domain before requesting a DC profile check. Activation and ordering
 of verified names are account settings.
+
+An `application` identity (`kind: 'application'`) has no home, no account, no client
+namespace, no challenge proofs and no identity succession: `dc`, `dcDomain` and
+`generation` may be omitted (and `namespace` and `account` return `""`). `create` and
+`update` take either `application` (the `ApplicationInput` structure, optionally with
+`domains` — defaulting to `[domain]` on `create` and the profile's existing domains on
+`update`) or raw canonical `ProfileFields` bytes in `fields` (never both, and `fields`
+cannot be combined with `domains`). New application content accepts only `ES384` OAuth
+client keys (`invalidProfile` for `EdDSA` or `ES256`), and `update` works with a device
+signer alone while keeping other Diem applications' fields intact. `inspect`, `renew`,
+`enroll`, `addDevice` and `removeDevice` re-sign stored fields verbatim, so a profile
+published with legacy `EdDSA` or `ES256` client keys can still be renewed, enrolled or
+manage devices, while `domains` refuses until those keys are replaced via `update`.
+`account`, `home`, `repoint` and `prove` reject with `wrongHome`, and `succeed` rejects
+with `invalidProfile` (`update` is refused for non-application kinds with
+`invalidProfile`).
 
 An existing DC profile is also accepted as a `user` (or `dc`) identity for inspection,
 device management, renewal and proofs. It remains a DC profile, permanently hosted by

@@ -119,7 +119,7 @@ import JavaScriptKit
 
 func proveChallenge(
   _ input: IdentityRequest, identity: BasicIdentity<AnyBlahProfile>, home: Home,
-  connectedDC: Digest, dcSuccession: DCSuccession?, backend: BrowserBackend
+  connectedDC: Digest, dcDomain: String, dcSuccession: DCSuccession?, backend: BrowserBackend
 ) async throws -> [UInt8] {
   let encoding = input.challenge ?? []
   let kind = input.challengeKind ?? ""
@@ -130,7 +130,7 @@ func proveChallenge(
   let expectedDC = (followed || (kind == "invocation" && identity.profile.allowsRelayedInvocation))
     ? connectedDC : home.dc
   guard home.isActive(at: identity.backend.now), info.dc == expectedDC.bytes,
-    info.dcDomain == nil || info.dcDomain == input.dcDomain,
+    info.dcDomain == nil || info.dcDomain == dcDomain,
     let expiresAt = input.expiresAt.flatMap(UInt64.init(exactly:)), info.expiresAt == String(expiresAt)
   else { throw BlahError.invalidChallenge }
   // Pin the bytes the application actually reviewed; never silently approve a replacement.

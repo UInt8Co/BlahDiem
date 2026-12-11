@@ -44,6 +44,7 @@ export function decode(input) {
       for(let i = 0; i < 2 ** (extra - 24); i++) length = (length << 8n) | BigInt(bytes[offset++]);
     }
     if(major === 0) return length <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(length) : length;
+    if(major === 1) { const n = -1n - length; return n >= BigInt(Number.MIN_SAFE_INTEGER) ? Number(n) : n; }
     if(major === 4) return Array.from({length: Number(length)}, read);
     if(major === 5) return Object.fromEntries(Array.from({length: Number(length)}, () => [read(), read()]));
     const value = bytes.slice(offset, offset += Number(length));

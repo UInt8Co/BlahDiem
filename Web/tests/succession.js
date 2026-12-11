@@ -145,6 +145,12 @@ export async function exerciseSuccession({diem, check, rejects}) {
   check((await diem.verifyIdentitySuccession(userRecord, verifier)).successor === succeeded.id, 'The record names the successor');
   await rejects(() => diem.identityOperation({...hosted, operation: 'succeed', profile: succeeded.profile, now: now + 60}, nextSigner));
   await rejects(() => diem.identityOperation({...hosted, operation: 'succeed', profile: predecessor, now: now + 60}, legacyUser));
+  const legacyApp = await signProfile({identity: legacy, device: await p384(), domains: ['legacyapp.example.org'],
+    blah: {0: 6, 2: 'Legacy App', 3: null, 4: null, 5: null, 6: null, 7: null}, notBefore: now, lifetime: 10 * 86_400});
+  await rejectsWith(() => diem.identityOperation({...hosted, operation: 'succeed', kind: 'application',
+    domain: 'legacyapp.example.org', profile: legacyApp, now: now + 50}, nextSigner), 'invalidProfile');
+  await rejectsWith(() => diem.identityOperation({...hosted, operation: 'succeed', kind: 'user',
+    domain: 'legacyapp.example.org', profile: legacyApp, now: now + 50}, nextSigner), 'invalidProfile');
   // From the cutoff a legacy identity no longer signs proofs.
   const legacyChallenge = encode({0: 4, 1: 1, 2: request.domain, 3: new Uint8Array(32).fill(7), 4: cutoff + 60,
     5: fromHex(successor.id), 6: 1n, 7: 2n});

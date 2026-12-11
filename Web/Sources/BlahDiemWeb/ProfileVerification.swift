@@ -131,6 +131,40 @@ import JavaScriptKit
       },
       versions: content.versions.map { $0.map(String.init) })
   }
+
+  func content(domains: [DomainName]) throws -> ApplicationProfile.Content {
+    ApplicationProfile.Content(
+      domains: domains,
+      name: name,
+      downloadURL: downloadURL,
+      bot: try bot.map {
+        ApplicationProfile.Bot(id: try digest(hex: $0.id), dc: try digest(hex: $0.dc))
+      },
+      oauth: try oauth.map { oauth in
+        ApplicationProfile.OAuth(
+          publicClient: oauth.publicClient,
+          redirectURIs: oauth.redirectURIs,
+          clientKeys: try oauth.clientKeys.map { key in
+            ApplicationProfile.ClientKey(
+              keyID: key.keyID,
+              algorithm: try clientKeyAlgorithm(key.algorithm),
+              rawRepresentation: key.publicKey)
+          })
+      },
+      push: push.map { push in
+        ApplicationProfile.Push(
+          credentialsURL: push.credentialsURL,
+          apns: push.apns.map {
+            ApplicationProfile.Push.APNS(
+              topic: $0.topic, productionURL: $0.productionURL, sandboxURL: $0.sandboxURL)
+          },
+          webPush: push.webPush.map {
+            ApplicationProfile.Push.WebPush(
+              proxyURL: $0.proxyURL, vapidPublicKey: $0.vapidPublicKey)
+          })
+      },
+      versions: try versions.map { try $0.map(parseVersion) })
+  }
 }
 
 /// The JWS name of a client key's algorithm. Stored profiles still list EdDSA and ES256 keys;
@@ -141,6 +175,56 @@ func clientKeyAlgorithm(_ algorithm: ApplicationProfile.ClientKey.Algorithm) -> 
   case .es256: "ES256"
   case .es384: "ES384"
   }
+}
+
+private func clientKeyAlgorithm(_ name: String) throws -> ApplicationProfile.ClientKey.Algorithm {
+  switch name {
+  case "EdDSA": .edDSA
+  case "ES256": .es256
+  case "ES384": .es384
+  default: throw BlahError.invalidProfile
+  }
+}
+
+private func hexNibble(_ byte: UInt8) throws -> UInt8 {
+  switch byte {
+  case 0x30...0x39: byte - 0x30
+  case 0x61...0x66: byte - 0x61 + 10
+  default: throw BlahError.invalidProfile
+  }
+}
+
+private func digest(hex: String) throws -> Digest {
+  let utf8 = Array(hex.utf8)
+  guard utf8.count == 64 else { throw BlahError.invalidProfile }
+  var bytes: [UInt8] = []
+  bytes.reserveCapacity(32)
+  var index = 0
+  while index < 64 {
+    let hi = try hexNibble(utf8[index])
+    let lo = try hexNibble(utf8[index + 1])
+    bytes.append((hi << 4) | lo)
+    index += 2
+  }
+  return try Digest(bytes: bytes)
+}
+
+private func parseVersion(_ text: String) throws -> Int64 {
+  let utf8 = Array(text.utf8)
+  guard let first = utf8.first else { throw BlahError.invalidProfile }
+  let negative = first == 0x2D
+  let start = negative ? 1 : 0
+  guard start < utf8.count else { throw BlahError.invalidProfile }
+  if negative {
+    guard utf8[start] != 0x30 else { throw BlahError.invalidProfile }
+  } else if utf8.count > 1 {
+    guard utf8[start] != 0x30 else { throw BlahError.invalidProfile }
+  }
+  for byte in utf8[start...] {
+    guard (0x30...0x39).contains(byte) else { throw BlahError.invalidProfile }
+  }
+  guard let value = Int64(text) else { throw BlahError.invalidProfile }
+  return value
 }
 
 /// The MTProto `api_id` and `api_hash` derived from an application identity.

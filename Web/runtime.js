@@ -7,10 +7,71 @@ import {bytes, idBytes, validTime} from './.build-embedded/checkouts/diem/Web/by
 import {signingBackend} from './.build-embedded/checkouts/diem/Web/crypto-support.js';
 import {blahLinkProtocol} from './device-link-protocol.js';
 
-const operations = new Set(['create', 'enroll', 'inspect', 'renew', 'account', 'home', 'domains', 'addDevice', 'removeDevice', 'prove', 'succeed', 'repoint']);
-const kinds = new Set(['user', 'channel', 'community', 'bot', 'stickerSet', 'dc']);
+const operations = new Set(['create', 'enroll', 'inspect', 'renew', 'update', 'account', 'home', 'domains', 'addDevice', 'removeDevice', 'prove', 'succeed', 'repoint']);
+const kinds = new Set(['user', 'channel', 'community', 'bot', 'stickerSet', 'dc', 'application']);
 const challengeKinds = new Set(['invocation', 'login', 'oauthConsent', 'accountLink', 'dcAdmin']);
-const optional = ['account', 'device', 'challenge', 'query', 'keyID', 'sessionID', 'expiresAt', 'challengeKind', 'approvedChallenge', 'domains', 'fields', 'actorProfile', 'dcProfile'];
+const optional = ['dc', 'dcDomain', 'generation', 'account', 'device', 'challenge', 'query', 'keyID', 'sessionID', 'expiresAt', 'challengeKind', 'approvedChallenge', 'domains', 'fields', 'actorProfile', 'dcProfile', 'application'];
+
+function plainObject(value, name) {
+  if(typeof value !== 'object' || value === null || Array.isArray(value)) throw new TypeError(`Invalid ${name}`);
+  return value;
+}
+
+function normalizeApplication(value) {
+  if(value == null) return null;
+  const app = plainObject(value, 'application');
+  if(typeof app.name !== 'string') throw new TypeError('Invalid application name');
+  const downloadURL = app.downloadURL ?? null;
+  if(downloadURL !== null && typeof downloadURL !== 'string') throw new TypeError('Invalid application downloadURL');
+  let bot = null;
+  if(app.bot != null) {
+    const b = plainObject(app.bot, 'application bot');
+    if(typeof b.id !== 'string' || typeof b.dc !== 'string') throw new TypeError('Invalid application bot');
+    bot = {id: b.id, dc: b.dc};
+  }
+  let oauth = null;
+  if(app.oauth != null) {
+    const o = plainObject(app.oauth, 'application oauth');
+    if(typeof o.publicClient !== 'boolean' || !Array.isArray(o.redirectURIs) || o.redirectURIs.length > 64 ||
+      o.redirectURIs.some(uri => typeof uri !== 'string')) throw new TypeError('Invalid application oauth');
+    const rawKeys = o.clientKeys ?? [];
+    if(!Array.isArray(rawKeys) || rawKeys.length > 32) throw new TypeError('Invalid application clientKeys');
+    const clientKeys = rawKeys.map(entry => {
+      const key = plainObject(entry, 'application clientKey');
+      if(typeof key.keyID !== 'string' || typeof key.algorithm !== 'string') throw new TypeError('Invalid application clientKey');
+      return {keyID: key.keyID, algorithm: key.algorithm, publicKey: bytes(key.publicKey, 'client key', 256)};
+    });
+    oauth = {publicClient: o.publicClient, redirectURIs: [...o.redirectURIs], clientKeys};
+  }
+  let push = null;
+  if(app.push != null) {
+    const p = plainObject(app.push, 'application push');
+    if(typeof p.credentialsURL !== 'string') throw new TypeError('Invalid application push');
+    let apns = null;
+    if(p.apns != null) {
+      const a = plainObject(p.apns, 'application apns');
+      if(typeof a.topic !== 'string' || typeof a.productionURL !== 'string' || typeof a.sandboxURL !== 'string') {
+        throw new TypeError('Invalid application apns');
+      }
+      apns = {topic: a.topic, productionURL: a.productionURL, sandboxURL: a.sandboxURL};
+    }
+    let webPush = null;
+    if(p.webPush != null) {
+      const w = plainObject(p.webPush, 'application webPush');
+      if(typeof w.proxyURL !== 'string') throw new TypeError('Invalid application webPush');
+      webPush = {proxyURL: w.proxyURL, vapidPublicKey: bytes(w.vapidPublicKey, 'VAPID public key', 256)};
+    }
+    push = {credentialsURL: p.credentialsURL, apns, webPush};
+  }
+  let versions = null;
+  if(app.versions != null) {
+    if(!Array.isArray(app.versions) || app.versions.length > 512 || app.versions.some(version => typeof version !== 'string')) {
+      throw new TypeError('Invalid application versions');
+    }
+    versions = [...app.versions];
+  }
+  return {name: app.name, downloadURL, bot, oauth, push, versions};
+}
 
 function backend(crypto) {
   for(const name of ['random', 'publicKey', 'sign', 'verify']) {
@@ -26,20 +87,24 @@ export async function createDiem(wasmURL = new URL('./diem.wasm', import.meta.ur
   return {
     ...diem,
     async identityOperation(input, crypto) {
+      const isApplication = input?.kind === 'application';
       if(!operations.has(input?.operation) || !kinds.has(input.kind) || typeof input.domain !== 'string' || input.domain.length > 253 ||
-        typeof input.dcDomain !== 'string' || input.dcDomain.length > 253 ||
-        typeof input.generation !== 'string' || !/^[1-9][0-9]{0,19}$/.test(input.generation) ||
+        ((!isApplication || input.dcDomain != null) && (typeof input.dcDomain !== 'string' || input.dcDomain.length > 253)) ||
+        ((!isApplication || input.generation != null) && (typeof input.generation !== 'string' || !/^[1-9][0-9]{0,19}$/.test(input.generation))) ||
         !validTime(input.now)) throw new TypeError('Invalid identity request');
       const request = {...input, profileLifetime: input.profileLifetime ?? 180 * 86400,
         deviceLifetime: input.deviceLifetime ?? 180 * 86400};
+      if(request.operation === 'create' && request.profile == null) request.profile = [];
       for(const name of optional) request[name] ??= null;
+      if(!isApplication && request.dc === null) throw new TypeError('Invalid home identity');
       for(const name of ['dc', 'profile', 'device', 'challenge', 'query', 'approvedChallenge', 'fields', 'actorProfile', 'dcProfile']) {
         if(request[name] === null && optional.includes(name)) continue;
         // A DC administration challenge can carry a 128 KiB document; profiles, their fields
         // and queries take Diem's record limit.
         request[name] = bytes(request[name], name, name === 'challenge' || name === 'approvedChallenge' ? 140_000 : undefined);
       }
-      if(request.dc.length !== 32) throw new TypeError('Invalid home identity');
+      if(request.dc !== null && request.dc.length !== 32) throw new TypeError('Invalid home identity');
+      request.application = normalizeApplication(request.application);
       for(const name of ['keyID', 'sessionID', 'account']) {
         if(request[name] !== null && (typeof request[name] !== 'string' || !/^[0-9]{1,20}$/.test(request[name]))) {
           throw new TypeError(`Invalid ${name}`);

@@ -13,9 +13,9 @@ import JavaScriptEventLoop
   public let domain: String
   public let profile: [UInt8]
   public let now: Double
-  public let dc: [UInt8]
-  public let dcDomain: String
-  public let generation: String
+  public let dc: [UInt8]?
+  public let dcDomain: String?
+  public let generation: String?
   public let profileLifetime: Double
   public let deviceLifetime: Double
   public let account: String?
@@ -38,8 +38,10 @@ import JavaScriptEventLoop
   /// For `repoint`: the successor DC's profile, fetched from `dcDomain`, which the home's DC
   /// ID must follow to `dc` (`DCProfile.following`).
   public let dcProfile: [UInt8]?
+  /// Application profile content, for `kind: "application"` on `create` and `update`.
+  public let application: ApplicationInfo?
 
-  public init(operation: String, domain: String, profile: [UInt8], now: Double, dc: [UInt8], dcDomain: String, generation: String, profileLifetime: Double, deviceLifetime: Double, account: String?, device: [UInt8]?, challenge: [UInt8]?, query: [UInt8]?, keyID: String?, sessionID: String?, expiresAt: Double?, kind: String, challengeKind: String?, approvedChallenge: [UInt8]?, domains: [String]? = nil, fields: [UInt8]? = nil, actorProfile: [UInt8]? = nil, dcProfile: [UInt8]? = nil) {
+  public init(operation: String, domain: String, profile: [UInt8], now: Double, dc: [UInt8]? = nil, dcDomain: String? = nil, generation: String? = nil, profileLifetime: Double, deviceLifetime: Double, account: String?, device: [UInt8]?, challenge: [UInt8]?, query: [UInt8]?, keyID: String?, sessionID: String?, expiresAt: Double?, kind: String, challengeKind: String?, approvedChallenge: [UInt8]?, domains: [String]? = nil, fields: [UInt8]? = nil, actorProfile: [UInt8]? = nil, dcProfile: [UInt8]? = nil, application: ApplicationInfo? = nil) {
     self.operation = operation
     self.domain = domain
     self.profile = profile
@@ -63,6 +65,7 @@ import JavaScriptEventLoop
     self.fields = fields
     self.actorProfile = actorProfile
     self.dcProfile = dcProfile
+    self.application = application
   }
 }
 
@@ -92,8 +95,10 @@ import JavaScriptEventLoop
   public let notBefore: Double
   public let expiresAt: Double
   public let devices: [DeviceInfo]
+  /// Decoded content, present only for `application` profiles.
+  public let application: ApplicationInfo?
 
-  public init(id: String, namespace: String, domains: [String], profile: [UInt8], proof: [UInt8], account: String, notBefore: Double, expiresAt: Double, devices: [DeviceInfo]) {
+  public init(id: String, namespace: String, domains: [String], profile: [UInt8], proof: [UInt8], account: String, notBefore: Double, expiresAt: Double, devices: [DeviceInfo], application: ApplicationInfo? = nil) {
     self.id = id
     self.namespace = namespace
     self.domains = domains
@@ -103,6 +108,7 @@ import JavaScriptEventLoop
     self.notBefore = notBefore
     self.expiresAt = expiresAt
     self.devices = devices
+    self.application = application
   }
 }
 
@@ -110,7 +116,6 @@ JavaScriptEventLoop.installGlobalExecutor()
 @JS public func identityOperation(input: IdentityRequest, crypto: JSObject) async throws(JSException) -> IdentityResult {
     do {
       guard let now = seconds(input.now),
-        let generation = UInt64(input.generation), generation > 0,
         let profileLifetime = UInt64(exactly: input.profileLifetime), profileLifetime > 0,
         let deviceLifetime = UInt64(exactly: input.deviceLifetime), deviceLifetime >= profileLifetime,
         deviceLifetime <= 9_007_199_254_740_991 - now else {
@@ -120,6 +125,12 @@ JavaScriptEventLoop.installGlobalExecutor()
       guard input.actorProfile == nil || (input.operation == "prove" && input.challengeKind == "invocation")
       else { throw BlahError.invalidChallenge }
       guard input.dcProfile == nil || input.operation == "prove" || input.operation == "repoint"
+      else { throw BlahError.invalidProfile }
+      guard input.application == nil
+        || (input.kind == "application" && (input.operation == "create" || input.operation == "update"))
+      else { throw BlahError.invalidProfile }
+      guard input.fields == nil || input.operation == "create"
+        || (input.kind == "application" && input.operation == "update")
       else { throw BlahError.invalidProfile }
       let backend = BrowserBackend(now: now, crypto: crypto)
       // The crypto object's keys, held in JavaScript, name their algorithms by length: new
@@ -131,15 +142,38 @@ JavaScriptEventLoop.installGlobalExecutor()
       let identityKey = input.operation != "prove" && !bytes(crypto.publicKey!("identity")).isEmpty
         ? try await IdentityPrivateKey(
           backend.makePrivateKey(backend.signingAlgorithm(role: "identity"), for: .identity, restoring: nil)) : nil
-      let dc = try Digest(bytes: input.dc)
+      let isApplication = input.kind == "application"
+      let dc: Digest?
+      let dcDomain: String?
+      let generation: UInt64?
+      if isApplication {
+        dc = nil
+        dcDomain = nil
+        generation = nil
+      } else {
+        guard let dcBytes = input.dc, let domainName = input.dcDomain,
+          let generationText = input.generation, let gen = UInt64(generationText),
+          gen > 0 else {
+          throw BlahError.invalidProfile
+        }
+        dc = try Digest(bytes: dcBytes)
+        dcDomain = domainName
+        generation = gen
+      }
       let domain = input.domain
       let kind = input.kind
       var identity: BasicIdentity<AnyBlahProfile>
       if input.operation == "succeed" {
+        if isApplication { throw BlahError.invalidProfile }
+        guard let dc else { throw BlahError.invalidProfile }
         // The successor's first profile: the verified predecessor's kind, domains, home epoch
         // and account, homed at `dc` (the home DC's current ID) and naming the predecessor.
         // Only an Ed25519 identity is succeeded, by an ML-DSA-87 one; the home DC accepts it.
         let predecessor = try await AnyBlahProfile(verifying: input.profile, using: backend)
+        switch predecessor {
+        case .dc, .application: throw BlahError.invalidProfile
+        case .user, .bot, .channel, .community, .stickerSet: break
+        }
         guard let identityKey else { throw DiemError.identityKeyRequired }
         guard predecessor.identityKey.key.algorithm == .ed25519,
           identityKey.publicKey.key.algorithm == .mlDSA87,
@@ -149,25 +183,36 @@ JavaScriptEventLoop.installGlobalExecutor()
           identityKey: identityKey, deviceKey: deviceKey,
           profileLifetime: profileLifetime, deviceLifetime: deviceLifetime, using: backend)
       } else if input.operation == "create" {
-        var created: HostedProfile
-        if let fields = input.fields {
-          // Exactly the caller's content, whatever its home epoch and account; only the
-          // home delegation is re-stamped, as `renew` does.
-          created = try HostedProfile(AnyBlahProfile.Content(fields: ProfileFields(encoding: fields)), kind: kind)
-          guard let home = created.home, created.domains.contains(where: { $0.name == domain })
-          else { throw BlahError.wrongHome }
-          created.home = Home(dc: home.dc, epoch: home.epoch, expiresAt: backend.now + deviceLifetime, account: home.account)
+        let content: AnyBlahProfile.Content
+        if isApplication {
+          content = .application(try applicationContent(
+            input: input, existingDomains: nil, requireListedDomain: domain))
         } else {
-          created = try HostedProfile(kind: kind,
-            home: Home(dc: dc, epoch: 1, expiresAt: backend.now + deviceLifetime),
-            domains: [DomainName(domain)])
+          guard let dc else { throw BlahError.invalidProfile }
+          var created: HostedProfile
+          if let fields = input.fields {
+            // Exactly the caller's content, whatever its home epoch and account; only the
+            // home delegation is re-stamped, as `renew` does.
+            created = try HostedProfile(AnyBlahProfile.Content(fields: ProfileFields(encoding: fields)), kind: kind)
+            guard let home = created.home, created.domains.contains(where: { $0.name == domain })
+            else { throw BlahError.wrongHome }
+            created.home = Home(dc: home.dc, epoch: home.epoch, expiresAt: backend.now + deviceLifetime, account: home.account)
+          } else {
+            created = try HostedProfile(kind: kind,
+              home: Home(dc: dc, epoch: 1, expiresAt: backend.now + deviceLifetime),
+              domains: [DomainName(domain)])
+          }
+          content = try created.content
         }
-        let content = try created.content
         guard let identityKey else { throw DiemError.identityKeyRequired }
         identity = try await BasicIdentity(content, identityKey: identityKey, deviceKey: deviceKey,
           profileLifetime: profileLifetime, deviceLifetime: deviceLifetime, using: backend)
       } else {
         var profile = try AnyBlahProfile(encoding: input.profile)
+        if isApplication {
+          guard case .application = profile else { throw BlahError.invalidProfile }
+          guard profile.domains.contains(where: { $0.name == domain }) else { throw BlahError.invalidName }
+        }
         if input.operation == "enroll" {
           guard let identityKey else { throw DiemError.identityKeyRequired }
           profile = try await profile.enrolling(deviceKey, identityKey: identityKey,
@@ -177,51 +222,67 @@ JavaScriptEventLoop.installGlobalExecutor()
           deviceKey: deviceKey, identityKey: identityKey,
           profileLifetime: profileLifetime, deviceLifetime: deviceLifetime, using: backend)
       }
-      var hosted = try HostedProfile(identity.profile, kind: kind)
-      guard let home = hosted.home, hosted.domains.contains(where: { $0.name == domain })
-      else { throw BlahError.wrongHome }
+      var hosted: HostedProfile? = nil
+      if !isApplication {
+        let h = try HostedProfile(identity.profile, kind: kind)
+        guard h.home != nil, h.domains.contains(where: { $0.name == domain })
+        else { throw BlahError.wrongHome }
+        hosted = h
+      }
       // Custody works wherever the identity is hosted; only acting as this DC's account,
       // or numbering it, requires `dc` to be its home.
-      let atHome = home.dc == dc
       var proof: [UInt8] = []
+      var updated: AnyBlahProfile.Content? = nil
       switch input.operation {
       case "renew":
-        hosted.home = Home(dc: home.dc, epoch: home.epoch, expiresAt: backend.now + deviceLifetime, account: home.account)
         try await identity.renew()
-        try await identity.update(hosted.content)
+        if var h = hosted, let home = h.home {
+          h.home = Home(dc: home.dc, epoch: home.epoch, expiresAt: backend.now + deviceLifetime, account: home.account)
+          updated = try h.content
+        }
       case "enroll":
-        hosted.home = Home(dc: home.dc, epoch: home.epoch, expiresAt: backend.now + deviceLifetime, account: home.account)
-        try await identity.update(hosted.content)
+        if var h = hosted, let home = h.home {
+          h.home = Home(dc: home.dc, epoch: home.epoch, expiresAt: backend.now + deviceLifetime, account: home.account)
+          updated = try h.content
+        }
+      case "update":
+        guard isApplication else { throw BlahError.invalidProfile }
+        updated = .application(try applicationContent(
+          input: input, existingDomains: identity.profile.domains, requireListedDomain: nil))
       case "home":
         // A home change is a new hosting: a later epoch at `dc`, which allocates its own account.
-        guard kind == "user", !atHome, home.epoch < UInt64.max else { throw BlahError.wrongHome }
-        hosted.home = Home(dc: dc, epoch: home.epoch + 1, expiresAt: backend.now + deviceLifetime)
-        try await identity.update(hosted.content)
+        guard var h = hosted, let home = h.home, let dc, kind == "user", home.dc != dc, home.epoch < UInt64.max
+        else { throw BlahError.wrongHome }
+        h.home = Home(dc: dc, epoch: home.epoch + 1, expiresAt: backend.now + deviceLifetime)
+        updated = try h.content
       case "repoint":
         // The home DC re-keyed: an ordinary revision naming its successor ID at the same
         // epoch and account, which the DC takes as the same hosting, never as a move. No
         // seed is needed, so a seedless device or an identity that succeeded before its DC
         // re-points this way.
-        guard let encoding = input.dcProfile, home.dc != dc else { throw BlahError.wrongHome }
+        guard var h = hosted, let home = h.home, let dc, let dcDomain, let encoding = input.dcProfile, home.dc != dc
+        else { throw BlahError.wrongHome }
         let followed = try await DCProfile(encoding: encoding).following(
-          pinned: DCAddress(domain: DomainName(input.dcDomain), id: home.dc), using: backend)
+          pinned: DCAddress(domain: DomainName(dcDomain), id: home.dc), using: backend)
         guard followed.id == dc else { throw BlahError.wrongHome }
-        hosted.home = Home(dc: dc, epoch: home.epoch, expiresAt: backend.now + deviceLifetime, account: home.account)
-        try await identity.update(hosted.content)
+        h.home = Home(dc: dc, epoch: home.epoch, expiresAt: backend.now + deviceLifetime, account: home.account)
+        updated = try h.content
       case "domains":
         guard let names = input.domains, !names.isEmpty else { throw BlahError.invalidName }
-        try await identity.update(identity.profile.content.replacingDomains(names.map { try DomainName($0) }))
+        updated = try identity.profile.content.replacingDomains(names.map { try DomainName($0) })
       case "account":
-        guard atHome else { throw BlahError.wrongHome }
+        guard var h = hosted, let home = h.home, let dc, home.dc == dc else { throw BlahError.wrongHome }
         guard let account = Int64(input.account ?? ""), account > 0,
           home.account == nil || home.account == account else { throw BlahError.wrongNamespace }
-        hosted.home = Home(dc: home.dc, epoch: home.epoch, expiresAt: home.expiresAt, account: account)
-        try await identity.update(hosted.content)
+        h.home = Home(dc: home.dc, epoch: home.epoch, expiresAt: home.expiresAt, account: account)
+        updated = try h.content
       case "removeDevice":
         try await identity.remove(Digest(bytes: input.device ?? []))
       case "addDevice":
         try await identity.add(DevicePublicKey(PublicKey(encoding: input.device ?? [])))
       case "prove":
+        guard let home = hosted?.home, let dc, let dcDomain else { throw BlahError.wrongHome }
+        let atHome = home.dc == dc
         // The connected DC's own succession, when it has re-keyed since this home was named.
         var dcSuccession: DCSuccession?
         if let encoding = input.dcProfile {
@@ -235,25 +296,65 @@ JavaScriptEventLoop.installGlobalExecutor()
         guard homeFollowed || relayedInvocation
         else { throw BlahError.wrongHome }
         proof = try await proveChallenge(input, identity: identity, home: home, connectedDC: dc,
-          dcSuccession: dcSuccession, backend: backend)
+          dcDomain: dcDomain, dcSuccession: dcSuccession, backend: backend)
       case "create", "succeed", "inspect": break
       default: throw BlahError.invalidProfile
       }
+      if let updated {
+        try await identity.update(updated)
+      }
       // An identity hosted elsewhere has no namespace at `dc`.
       var namespace = ""
-      if hosted.home?.dc == dc {
+      if !isApplication, let dc, let dcDomain, let generation, identity.profile.home?.dc == dc {
         namespace = try ClientNamespace(profile: identity.profile,
-          dc: DCAddress(domain: DomainName(input.dcDomain), id: dc), generation: generation).identifier
+          dc: DCAddress(domain: DomainName(dcDomain), id: dc), generation: generation).identifier
+      }
+      var application: ApplicationInfo? = nil
+      if case .application(let content) = identity.profile.content {
+        application = ApplicationInfo(content)
       }
       return IdentityResult(id: identity.id.description, namespace: namespace, domains: identity.profile.domains.map { $0.name },
         profile: identity.profile.encoding, proof: proof,
-        account: hosted.home?.account.map(String.init) ?? "",
+        account: identity.profile.home?.account.map(String.init) ?? "",
         notBefore: Double(identity.profile.validity.notBefore),
         expiresAt: Double(identity.profile.validity.expiresAt),
-        devices: deviceInfo(identity))
+        devices: deviceInfo(identity), application: application)
     } catch {
       throw JSException(message: blahBridgeError(error))
     }
+}
+
+private func applicationContent(
+  input: IdentityRequest,
+  existingDomains: [DomainName]?,
+  requireListedDomain: String?
+) throws -> ApplicationProfile.Content {
+  switch (input.application, input.fields) {
+  case (let app?, nil):
+    let domains: [DomainName]
+    if let names = input.domains {
+      domains = try names.map { try DomainName($0) }
+    } else if let existingDomains {
+      domains = existingDomains
+    } else {
+      domains = [try DomainName(input.domain)]
+    }
+    if let required = requireListedDomain {
+      guard domains.contains(where: { $0.name == required }) else { throw BlahError.invalidName }
+    }
+    return try app.content(domains: domains)
+  case (nil, let fields?):
+    guard input.domains == nil else { throw BlahError.invalidProfile }
+    guard case .application(let content) =
+      try AnyBlahProfile.Content(fields: ProfileFields(encoding: fields))
+    else { throw BlahError.invalidProfile }
+    if let required = requireListedDomain {
+      guard content.domains.contains(where: { $0.name == required }) else { throw BlahError.invalidName }
+    }
+    return content
+  default:
+    throw BlahError.invalidProfile
+  }
 }
 
 func deviceInfo(_ identity: some Identity) -> [DeviceInfo] {

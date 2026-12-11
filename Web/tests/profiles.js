@@ -280,6 +280,432 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
       try { diem.applicationWirePair(invalid); } catch(error) { thrown = error instanceof TypeError; }
       check(thrown, 'Wire pair rejects non-application input');
     }
+
+    // Application `identityOperation` lifecycle: create, inspect, update, domains, renew,
+    // enroll, device management, legacy client keys, and validation.
+    const rejectsTypeError = async action => {
+      try { await action(); } catch(error) {
+        check(error instanceof TypeError, `Expected TypeError, got ${error}`);
+        return;
+      }
+      throw new Error('Expected TypeError');
+    };
+    const appSigner = await backend();
+    const minCreated = await diem.identityOperation({
+      operation: 'create', kind: 'application', domain: 'minapp.example.org',
+      now: base.now, application: {name: 'Minimal App'}
+    }, appSigner);
+    check(minCreated.namespace === '' && minCreated.account === '' && minCreated.proof.length === 0 &&
+      minCreated.domains.length === 1 && minCreated.domains[0] === 'minapp.example.org' &&
+      minCreated.application?.name === 'Minimal App' && minCreated.application.downloadURL === null &&
+      minCreated.application.bot === null && minCreated.application.oauth === null &&
+      minCreated.application.push === null && minCreated.application.versions === null,
+      'Minimal application create without DC fields or profile');
+    const minPublic = await publicInfo(minCreated.profile);
+    check(minPublic.kind === 'application' && minPublic.id === minCreated.id && minPublic.home === null &&
+      JSON.stringify(minPublic.application) === JSON.stringify(minCreated.application) &&
+      diem.applicationWirePair(minCreated.id).apiID === diem.applicationWirePair(minPublic).apiID,
+      'Created minimal application verifies and derives wire pair');
+
+    const botIDHex = 'ab'.repeat(32), botDCHex = 'cd'.repeat(32);
+    const fullAppInput = {
+      name: 'Full App',
+      downloadURL: 'https://fullapp.example.org/download',
+      bot: {id: botIDHex, dc: botDCHex},
+      oauth: {
+        publicClient: false,
+        redirectURIs: ['https://fullapp.example.org/cb', 'http://127.0.0.1:8080/cb', 'org.example.fullapp:/oauth'],
+        clientKeys: [{keyID: 'k-es384', algorithm: 'ES384', publicKey: key97}]
+      },
+      push: {
+        credentialsURL: 'https://push.fullapp.example.org/creds',
+        apns: {
+          topic: 'org.example.fullapp',
+          productionURL: 'https://push.fullapp.example.org/apns',
+          sandboxURL: 'https://push.fullapp.example.org/apns-sandbox'
+        },
+        webPush: {proxyURL: 'https://push.fullapp.example.org/web', vapidPublicKey: key65}
+      },
+      versions: ['-9223372036854775808', '-5', '0', '9223372036854775807']
+    };
+    const appDomains = ['fullapp.example.org', 'alias.example.org'];
+    const fullCreated = await diem.identityOperation({
+      operation: 'create', kind: 'application', domain: 'fullapp.example.org',
+      domains: appDomains, now: base.now, application: fullAppInput
+    }, appSigner);
+    const fullVerified = await publicInfo(fullCreated.profile);
+    check(fullCreated.domains.join() === appDomains.join() &&
+      fullCreated.application?.oauth?.clientKeys.length === 1 &&
+      fullCreated.application.oauth.clientKeys[0].algorithm === 'ES384' &&
+      equal(bytes(fullCreated.application.oauth.clientKeys[0].publicKey), key97) &&
+      equal(bytes(fullCreated.application.push.webPush.vapidPublicKey), key65) &&
+      JSON.stringify(fullCreated.application.versions) === JSON.stringify(fullAppInput.versions) &&
+      JSON.stringify(fullCreated.application) === JSON.stringify(fullVerified.application),
+      'Full application create round-trips all fields');
+
+    // `create` with raw canonical `fields` and optional ignored DC fields.
+    const fieldsBytes = encode({
+      9: ['fieldsapp.example.org', 'alt.example.org'],
+      'com.blahim': {0: 6, 2: 'Fields App', 3: null, 4: null, 5: null, 6: null, 7: [10, 20]}
+    });
+    const fieldsCreated = await diem.identityOperation({
+      operation: 'create', kind: 'application', domain: 'fieldsapp.example.org',
+      now: base.now, fields: fieldsBytes
+    }, appSigner);
+    check(fieldsCreated.application?.name === 'Fields App' &&
+      JSON.stringify(fieldsCreated.application.versions) === JSON.stringify(['10', '20']) &&
+      fieldsCreated.domains.join() === 'fieldsapp.example.org,alt.example.org',
+      'Application create from raw canonical fields');
+    const withBaseDC = await diem.identityOperation({
+      ...base, operation: 'create', kind: 'application', domain: 'dcignored.example.org',
+      application: {name: 'Ignored DC'}
+    }, appSigner);
+    check(withBaseDC.namespace === '' && withBaseDC.account === '', 'DC fields ignored cleanly for applications');
+    for(const badDC of [{dc: [1, 2]}, {dcDomain: 123}, {generation: '0'}]) {
+      await rejectsTypeError(() => diem.identityOperation({
+        operation: 'create', kind: 'application', domain: 'minapp.example.org',
+        now: base.now, application: {name: 'Bad DC'}, ...badDC
+      }, appSigner));
+    }
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'create', kind: 'application', domain: 'other.example.org',
+      now: base.now, fields: fieldsBytes
+    }, appSigner), 'invalidName');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'create', kind: 'application', domain: 'fieldsapp.example.org',
+      now: base.now, fields: encode({9: ['fieldsapp.example.org'], 'com.blahim': {0: 1, 1: null}})
+    }, appSigner), 'invalidProfile');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'create', kind: 'application', domain: 'minapp.example.org',
+      now: base.now, application: {name: 'Both'}, fields: fieldsBytes
+    }, appSigner), 'invalidProfile');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'create', kind: 'application', domain: 'fieldsapp.example.org',
+      now: base.now, fields: fieldsBytes, domains: ['fieldsapp.example.org']
+    }, appSigner), 'invalidProfile');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'create', kind: 'application', domain: 'minapp.example.org',
+      now: base.now, domains: ['other.example.org'], application: {name: 'Unlisted'}
+    }, appSigner), 'invalidName');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'create', kind: 'application', domain: 'minapp.example.org',
+      now: base.now, application: null
+    }, appSigner), 'invalidProfile');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'create', kind: 'application', domain: 'minapp.example.org',
+      now: base.now
+    }, appSigner), 'invalidProfile');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'create', kind: 'application', domain: 'minapp.example.org',
+      now: base.now, application: {name: 'No ID'}
+    }, signers(null, appSigner.device)), 'identityKeyRequired');
+
+    // `inspect`: domain & kind checks, plus null `application` on non-applications.
+    const inspectedApp = await diem.identityOperation({
+      operation: 'inspect', kind: 'application', domain: 'alias.example.org',
+      profile: fullCreated.profile, now: base.now
+    }, appSigner);
+    check(inspectedApp.id === fullCreated.id && inspectedApp.namespace === '' && inspectedApp.account === '' &&
+      equal(inspectedApp.profile, fullCreated.profile) &&
+      JSON.stringify(inspectedApp.application) === JSON.stringify(fullCreated.application),
+      'Application inspect returns unchanged profile and decoded content');
+    check((await diem.identityOperation({...request, operation: 'inspect', profile: user.profile}, signer)).application === null,
+      'Non-application inspect returns null application');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'inspect', kind: 'application', domain: 'missing.example.org',
+      profile: fullCreated.profile, now: base.now
+    }, appSigner), 'invalidName');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'inspect', kind: 'application', domain: 'app.example.org',
+      profile: user.profile, now: base.now
+    }, signer), 'invalidProfile');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'inspect', kind: 'user', domain: 'fullapp.example.org',
+      profile: fullCreated.profile, now: base.now, dc: base.dc, dcDomain: base.dcDomain, generation: base.generation
+    }, appSigner), 'invalidProfile');
+    await rejects(() => diem.identityOperation({
+      operation: 'inspect', kind: 'application', domain: 'fullapp.example.org',
+      profile: fullCreated.profile, now: base.now
+    }, second));
+
+    // `update` (with seedless device-only signer), preserving extra Diem fields and updating domains/content.
+    const seedlessApp = signers(null, appSigner.device);
+    const withOtherAppField = await resign(fullCreated.profile, appSigner, fields => {
+      fields['com.other.app'] = 'kept';
+    });
+    const updatedContent = await diem.identityOperation({
+      operation: 'update', kind: 'application', domain: 'fullapp.example.org',
+      profile: withOtherAppField, now: base.now + 10,
+      application: {...fullCreated.application, name: 'Updated App', downloadURL: null, versions: []}
+    }, seedlessApp);
+    check(updatedContent.application?.name === 'Updated App' && updatedContent.application.downloadURL === null &&
+      updatedContent.application.versions?.length === 0 &&
+      updatedContent.domains.join() === appDomains.join() &&
+      content(updatedContent.profile)['com.other.app'] === 'kept' &&
+      content(updatedContent.profile)[5] === content(withOtherAppField)[5] + 1,
+      'Seedless update changes application content, preserves domains and keeps other app fields');
+    const updatedWithDomains = await diem.identityOperation({
+      operation: 'update', kind: 'application', domain: 'fullapp.example.org',
+      profile: updatedContent.profile, now: base.now + 20,
+      domains: ['renamed-app.example.org', 'second-app.example.org'],
+      application: {name: 'Renamed App', versions: ['5']}
+    }, seedlessApp);
+    check(updatedWithDomains.domains.join() === 'renamed-app.example.org,second-app.example.org' &&
+      updatedWithDomains.application?.name === 'Renamed App',
+      'Update with domains replaces domains and content atomically');
+    const updatedViaFields = await diem.identityOperation({
+      operation: 'update', kind: 'application', domain: 'renamed-app.example.org',
+      profile: updatedWithDomains.profile, now: base.now + 30,
+      fields: encode({9: ['fields-updated.example.org'], 'com.blahim': {0: 6, 2: 'Via Fields', 3: null, 4: null, 5: null, 6: null, 7: null}})
+    }, seedlessApp);
+    check(updatedViaFields.domains.join() === 'fields-updated.example.org' &&
+      updatedViaFields.application?.name === 'Via Fields',
+      'Update via raw fields replaces domains and content');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'update', kind: 'application', domain: 'fields-updated.example.org',
+      profile: updatedViaFields.profile, now: base.now + 35, application: {name: 'Both'}, fields: fieldsBytes
+    }, seedlessApp), 'invalidProfile');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'update', kind: 'application', domain: 'fields-updated.example.org',
+      profile: updatedViaFields.profile, now: base.now + 35, fields: fieldsBytes, domains: ['fields-updated.example.org']
+    }, seedlessApp), 'invalidProfile');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'update', kind: 'application', domain: 'fields-updated.example.org',
+      profile: updatedViaFields.profile, now: base.now + 35
+    }, seedlessApp), 'invalidProfile');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'update', kind: 'application', domain: 'fields-updated.example.org',
+      profile: updatedViaFields.profile, now: base.now + 35,
+      fields: encode({9: ['fields-updated.example.org'], 'com.blahim': {0: 1, 1: null}})
+    }, seedlessApp), 'invalidProfile');
+    await rejectsWith(() => diem.identityOperation({
+      ...request, operation: 'update', profile: user.profile
+    }, signer), 'invalidProfile');
+    await rejectsWith(() => diem.identityOperation({
+      ...request, operation: 'create', profile: [], application: {name: 'Wrong Kind'}
+    }, signer), 'invalidProfile');
+
+    // `domains`, `renew`, `enroll`, `addDevice`, `removeDevice` on applications.
+    const appRenamed = await diem.identityOperation({
+      operation: 'domains', kind: 'application', domain: 'fields-updated.example.org',
+      profile: updatedViaFields.profile, now: base.now + 40,
+      domains: ['one.example.org', 'two.example.org']
+    }, seedlessApp);
+    check(appRenamed.domains.join() === 'one.example.org,two.example.org', 'Application domains replacement');
+    for(const badDomains of [[], ['one.example.org', 'one.example.org'], ['bad_domain.example.org']]) {
+      await rejects(() => diem.identityOperation({
+        operation: 'domains', kind: 'application', domain: 'one.example.org',
+        profile: appRenamed.profile, now: base.now + 45, domains: badDomains
+      }, seedlessApp));
+    }
+    const appRenewed = await diem.identityOperation({
+      operation: 'renew', kind: 'application', domain: 'one.example.org',
+      profile: appRenamed.profile, now: base.now + 50,
+      profileLifetime: 60 * 86400, deviceLifetime: 90 * 86400
+    }, appSigner);
+    check(appRenewed.expiresAt === base.now + 50 + 60 * 86400 &&
+      appRenewed.devices[0].expiresAt === base.now + 50 + 90 * 86400 &&
+      content(appRenewed.profile)[5] === content(appRenamed.profile)[5] + 1,
+      'Application renew advances revision by 1 and extends profile and device lifetimes');
+    const appSeedlessRenewed = await diem.identityOperation({
+      operation: 'renew', kind: 'application', domain: 'one.example.org',
+      profile: appRenewed.profile, now: base.now + 60
+    }, seedlessApp);
+    check(content(appSeedlessRenewed.profile)[5] === content(appRenewed.profile)[5] + 1,
+      'Seedless device-only renew advances revision by 1');
+
+    const appNextDevice = await diem.deviceKeys.generate();
+    const appEnrolledSigner = signers(appSigner.identity, appNextDevice);
+    const appEnrolled = await diem.identityOperation({
+      operation: 'enroll', kind: 'application', domain: 'one.example.org',
+      profile: appSeedlessRenewed.profile, now: base.now + 200 * 86400
+    }, appEnrolledSigner);
+    check(appEnrolled.id === appRenamed.id && appEnrolled.devices.length === 2 &&
+      appEnrolled.devices.some(d => d.current) &&
+      appEnrolled.expiresAt > base.now + 200 * 86400 &&
+      appEnrolled.application?.name === 'Via Fields',
+      'Application enroll recovers expired profile with new device and keeps content');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'enroll', kind: 'application', domain: 'one.example.org',
+      profile: appSeedlessRenewed.profile, now: base.now + 200 * 86400
+    }, signers(null, appNextDevice)), 'identityKeyRequired');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'enroll', kind: 'application', domain: 'one.example.org',
+      profile: appSeedlessRenewed.profile, now: base.now + 200 * 86400
+    }, signers(alice.identity, appNextDevice)), 'identityMismatch');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'enroll', kind: 'application', domain: 'app.example.org',
+      profile: user.profile, now: base.now + 200 * 86400
+    }, signers(signer.identity, appNextDevice)), 'invalidProfile');
+
+    const appAdded = await diem.identityOperation({
+      operation: 'addDevice', kind: 'application', domain: 'one.example.org',
+      profile: appEnrolled.profile, now: base.now + 200 * 86400 + 10,
+      device: second.devices[0].key
+    }, appEnrolledSigner);
+    check(appAdded.devices.length === 3, 'Application addDevice certifies additional device');
+    const appRemoved = await diem.identityOperation({
+      operation: 'removeDevice', kind: 'application', domain: 'one.example.org',
+      profile: appAdded.profile, now: base.now + 200 * 86400 + 20,
+      device: fromHex(second.devices[0].id)
+    }, appEnrolledSigner);
+    check(appRemoved.devices.length === 2 &&
+      content(appRemoved.profile)[3] === content(appAdded.profile)[3] + 1 &&
+      content(appRemoved.profile)[5] === content(appAdded.profile)[5] + 1,
+      'Application removeDevice advances generation and revision');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'addDevice', kind: 'application', domain: 'one.example.org',
+      profile: appEnrolled.profile, now: base.now + 200 * 86400 + 10,
+      device: second.devices[0].key
+    }, signers(null, appNextDevice)), 'identityKeyRequired');
+
+    // Legacy OAuth client keys: create/update/domains refuse them, while inspect/renew/enroll/addDevice/removeDevice preserve them.
+    for(const legacyClientKey of [
+      {keyID: 'ed-1', algorithm: 'EdDSA', publicKey: key32},
+      {keyID: 'p256-1', algorithm: 'ES256', publicKey: key65}
+    ]) {
+      const legacyOAuth = {publicClient: false, redirectURIs: ['https://app.example.org/cb'], clientKeys: [legacyClientKey]};
+      await rejectsWith(() => diem.identityOperation({
+        operation: 'create', kind: 'application', domain: 'legacyapp.example.org',
+        now: base.now, application: {name: 'Legacy OAuth', oauth: legacyOAuth}
+      }, appSigner), 'invalidProfile');
+      await rejectsWith(() => diem.identityOperation({
+        operation: 'update', kind: 'application', domain: 'one.example.org',
+        profile: appRemoved.profile, now: base.now + 200 * 86400 + 30,
+        application: {name: 'Legacy OAuth', oauth: legacyOAuth}
+      }, appEnrolledSigner), 'invalidProfile');
+    }
+    const legacyFields = {
+      0: 6, 2: 'Published Legacy', 3: null, 4: null,
+      5: {0: false, 1: ['https://legacy.example.org/cb'], 2: [{0: 'ed', 1: 1, 2: key32}, {0: 'es', 1: 2, 2: key65}]},
+      6: null, 7: null
+    };
+    const publishedLegacyApp = await resign(minCreated.profile, appSigner, fields => {
+      fields[9] = ['legacyapp.example.org'];
+      fields['com.blahim'] = legacyFields;
+    });
+    const inspectedLegacy = await diem.identityOperation({
+      operation: 'inspect', kind: 'application', domain: 'legacyapp.example.org',
+      profile: publishedLegacyApp, now: base.now
+    }, appSigner);
+    check(inspectedLegacy.application?.oauth?.clientKeys.length === 2, 'Published legacy app inspects');
+    const renewedLegacy = await diem.identityOperation({
+      operation: 'renew', kind: 'application', domain: 'legacyapp.example.org',
+      profile: publishedLegacyApp, now: base.now + 10
+    }, appSigner);
+    check(renewedLegacy.application?.oauth?.clientKeys[0].algorithm === 'EdDSA' &&
+      renewedLegacy.application.oauth.clientKeys[1].algorithm === 'ES256',
+      'Renew preserves legacy OAuth client keys');
+    const legacyExtraDevice = await diem.deviceKeys.generate();
+    const enrolledLegacy = await diem.identityOperation({
+      operation: 'enroll', kind: 'application', domain: 'legacyapp.example.org',
+      profile: renewedLegacy.profile, now: base.now + 200 * 86400
+    }, signers(appSigner.identity, legacyExtraDevice));
+    check(enrolledLegacy.application?.oauth?.clientKeys.length === 2, 'Enroll preserves legacy OAuth client keys');
+    const addedLegacy = await diem.identityOperation({
+      operation: 'addDevice', kind: 'application', domain: 'legacyapp.example.org',
+      profile: enrolledLegacy.profile, now: base.now + 200 * 86400 + 10,
+      device: second.devices[0].key
+    }, signers(appSigner.identity, legacyExtraDevice));
+    const removedLegacy = await diem.identityOperation({
+      operation: 'removeDevice', kind: 'application', domain: 'legacyapp.example.org',
+      profile: addedLegacy.profile, now: base.now + 200 * 86400 + 20,
+      device: fromHex(second.devices[0].id)
+    }, signers(appSigner.identity, legacyExtraDevice));
+    check(removedLegacy.application?.oauth?.clientKeys.length === 2, 'Device changes preserve legacy OAuth client keys');
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'domains', kind: 'application', domain: 'legacyapp.example.org',
+      profile: removedLegacy.profile, now: base.now + 200 * 86400 + 30,
+      domains: ['newlegacy.example.org']
+    }, signers(appSigner.identity, legacyExtraDevice)), 'invalidProfile');
+    const upgradedLegacy = await diem.identityOperation({
+      operation: 'update', kind: 'application', domain: 'legacyapp.example.org',
+      profile: removedLegacy.profile, now: base.now + 200 * 86400 + 40,
+      application: {
+        ...removedLegacy.application,
+        oauth: {...removedLegacy.application.oauth, clientKeys: [{keyID: 'p384', algorithm: 'ES384', publicKey: key97}]}
+      }
+    }, signers(null, legacyExtraDevice));
+    check(upgradedLegacy.application?.oauth?.clientKeys[0].algorithm === 'ES384', 'Update replaces legacy keys with ES384');
+    const upgradedRenamed = await diem.identityOperation({
+      operation: 'domains', kind: 'application', domain: 'legacyapp.example.org',
+      profile: upgradedLegacy.profile, now: base.now + 200 * 86400 + 50,
+      domains: ['upgraded.example.org']
+    }, signers(null, legacyExtraDevice));
+    check(upgradedRenamed.domains[0] === 'upgraded.example.org', 'Domains works after replacing legacy keys');
+
+    // Unsupported hosted operations on applications.
+    const appInvocation = encode({0: 4, 1: 1, 2: 'minapp.example.org', 3: nonce, 4: expires, 5: dc, 6: keyID, 7: sessionID});
+    for(const [op, extra] of [
+      ['account', {account: '1000000'}],
+      ['home', {}],
+      ['home', {dc: base.dc, dcDomain: base.dcDomain, generation: base.generation}],
+      ['repoint', {dc: Array(32).fill(8), dcDomain: base.dcDomain, generation: base.generation}],
+      ['prove', {challengeKind: 'invocation', challenge: appInvocation, approvedChallenge: appInvocation,
+        expiresAt: expires, keyID: String(keyID), sessionID: String(sessionID), query: bytes([1, 2])}],
+      ['prove', {dc: base.dc, dcDomain: base.dcDomain, generation: base.generation,
+        challengeKind: 'invocation', challenge: appInvocation, approvedChallenge: appInvocation,
+        expiresAt: expires, keyID: String(keyID), sessionID: String(sessionID), query: bytes([1, 2])}]
+    ]) {
+      await rejectsWith(() => diem.identityOperation({
+        operation: op, kind: 'application', domain: 'minapp.example.org',
+        profile: minCreated.profile, now: base.now, ...extra
+      }, appSigner), 'wrongHome');
+    }
+    await rejectsWith(() => diem.identityOperation({
+      operation: 'succeed', kind: 'application', domain: 'minapp.example.org',
+      profile: minCreated.profile, now: base.now
+    }, appSigner), 'invalidProfile');
+
+    // JS shape rejections (`TypeError`) and protocol validation rejections (`invalidProfile`).
+    for(const badShape of [
+      [], 'App', 42,
+      {name: 123},
+      {name: 'App', downloadURL: 123},
+      {name: 'App', bot: 'bad'},
+      {name: 'App', bot: {id: 1, dc: botDCHex}},
+      {name: 'App', oauth: 'bad'},
+      {name: 'App', oauth: {publicClient: 'yes', redirectURIs: ['https://a.example/']}},
+      {name: 'App', oauth: {publicClient: true, redirectURIs: [123]}},
+      {name: 'App', oauth: {publicClient: true, redirectURIs: ['https://a.example/'], clientKeys: [{keyID: 'k', algorithm: 'ES384', publicKey: 'bad'}]}},
+      {name: 'App', push: {credentialsURL: 123}},
+      {name: 'App', push: {credentialsURL: 'https://p.example/', apns: {topic: 1, productionURL: 'https://p.example/', sandboxURL: 'https://p.example/'}}},
+      {name: 'App', push: {credentialsURL: 'https://p.example/', webPush: {proxyURL: 'https://p.example/', vapidPublicKey: [256]}}},
+      {name: 'App', versions: [1, 2]}
+    ]) {
+      await rejectsTypeError(() => diem.identityOperation({
+        operation: 'create', kind: 'application', domain: 'badapp.example.org',
+        now: base.now, application: badShape
+      }, appSigner));
+    }
+    for(const badApp of [
+      {name: ''},
+      {name: 'x'.repeat(257)},
+      {name: 'App', downloadURL: 'http://app.example.org/'},
+      {name: 'App', bot: {id: 'zz'.repeat(32), dc: botDCHex}},
+      {name: 'App', bot: {id: botIDHex.toUpperCase(), dc: botDCHex}},
+      {name: 'App', bot: {id: '11'.repeat(31), dc: botDCHex}},
+      {name: 'App', oauth: {publicClient: true, redirectURIs: []}},
+      {name: 'App', oauth: {publicClient: true, redirectURIs: ['https://a.example/cb?code=1']}},
+      {name: 'App', oauth: {publicClient: true, redirectURIs: ['https://a.example/cb', 'https://a.example/cb']}},
+      {name: 'App', oauth: {publicClient: false, redirectURIs: ['https://a.example/cb'], clientKeys: [{keyID: 'k', algorithm: 'RS256', publicKey: key97}]}},
+      {name: 'App', oauth: {publicClient: false, redirectURIs: ['https://a.example/cb'], clientKeys: [{keyID: 'k', algorithm: 'ES384', publicKey: key65}]}},
+      {name: 'App', oauth: {publicClient: false, redirectURIs: ['https://a.example/cb'], clientKeys: [{keyID: 'k', algorithm: 'ES384', publicKey: new Uint8Array(97)}]}},
+      {name: 'App', push: {credentialsURL: 'http://push.example.org/creds'}},
+      {name: 'App', push: {credentialsURL: 'https://push.example.org/creds', webPush: {proxyURL: 'https://push.example.org/web', vapidPublicKey: key32}}},
+      {name: 'App', versions: ['2', '2']},
+      {name: 'App', versions: ['3', '1']},
+      {name: 'App', versions: ['-0']},
+      {name: 'App', versions: ['01']},
+      {name: 'App', versions: ['+1']},
+      {name: 'App', versions: ['9223372036854775808']},
+      {name: 'App', versions: Array.from({length: 257}, (_, i) => String(i))}
+    ]) {
+      await rejectsWith(() => diem.identityOperation({
+        operation: 'create', kind: 'application', domain: 'badapp.example.org',
+        now: base.now, application: badApp
+      }, appSigner), 'invalidProfile');
+    }
   }
 
   // `create` with caller-supplied fields keeps the content, re-stamping only the home expiry.
