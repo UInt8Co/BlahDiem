@@ -119,6 +119,26 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
       check((await perform('inspect', {}, moved.profile)).namespace === '', 'Former home has no namespace');
     }
     if(kind !== 'user') await rejectsWith(() => perform('home', {dc: Array(32).fill(8)}), 'wrongHome');
+    if(kind === 'bot') {
+      check(JSON.stringify(created.recommendedTraits) === '[]', 'bot defaults to no recommendedTraits');
+      check(JSON.stringify(publicProfile.recommendedTraits) === '[]', 'bot verifyProfile returns recommendedTraits');
+      const withTraits = await diem.identityOperation({
+        ...request, recommendedTraits: ['guestchat', 'message_hook'],
+      }, signer);
+      check(JSON.stringify(withTraits.recommendedTraits) === '["guestchat","message_hook"]', 'bot create recommendedTraits');
+      check(JSON.stringify(blah(withTraits.profile)[3]) === '["guestchat","message_hook"]', 'bot CBOR key 3');
+      const updated = await perform('update', {recommendedTraits: ['connect']}, withTraits.profile);
+      check(JSON.stringify(updated.recommendedTraits) === '["connect"]', 'bot update recommendedTraits');
+      check(JSON.stringify((await publicInfo(updated.profile)).recommendedTraits) === '["connect"]', 'bot verifyProfile updated traits');
+      const renewedTraits = await perform('renew', {now: base.now + 10}, updated.profile);
+      check(JSON.stringify(renewedTraits.recommendedTraits) === '["connect"]', 'bot renew keeps recommendedTraits');
+      const cleared = await perform('update', {recommendedTraits: []}, updated.profile);
+      check(JSON.stringify(cleared.recommendedTraits) === '[]' && blah(cleared.profile)[3] === undefined, 'bot clears recommendedTraits');
+      await rejectsWith(() => perform('update', {recommendedTraits: ['BadTrait']}, updated.profile), 'invalidProfile');
+    } else {
+      check(created.recommendedTraits === null && publicProfile.recommendedTraits === null, `${kind} recommendedTraits is null`);
+      await rejects(() => perform('create', {recommendedTraits: ['guestchat']}));
+    }
     const renewed = await perform('renew', {now: base.now + 10}, numbered.profile);
     check(renewed.id === created.id && renewed.expiresAt > created.expiresAt, `${kind} renewal`);
     const added = await perform('addDevice', {device: second.devices[0].key}, renewed.profile);

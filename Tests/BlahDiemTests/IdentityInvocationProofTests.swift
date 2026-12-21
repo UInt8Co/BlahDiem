@@ -55,7 +55,7 @@ import Testing
 
     // Bot, sticker set, DC, and unhosted profiles also reject foreign invocation challenges.
     let bot = try await BasicIdentity<BotProfile>(
-      HostedContent(home: Fixture.home(), domains: [DomainName("bot.one.example")]), using: backend)
+      .init(home: Fixture.home(), domains: [DomainName("bot.one.example")]), using: backend)
     let botForeign = try InvocationChallenge(
       domain: DomainName("bot.one.example"), nonce: Fixture.nonce, expiresAt: backend.now + 120,
       dc: otherDC, transportKeyID: 42, sessionID: 73)

@@ -15,15 +15,19 @@ import JavaScriptKit
   public let home: ProfileHomeInfo?
   /// Decoded content, present only for `application` profiles.
   public let application: ApplicationInfo?
+  /// Recommended bot trait slugs, present only for `bot` profiles.
+  public let recommendedTraits: [String]?
   /// The identity key's Diem encoding, as `seeds.identity` and `seeds.succession` expect it.
   public let identityKey: [UInt8]
 
   public init(id: String, kind: String, generation: String, revision: String,
     notBefore: String, expiresAt: String, lapsed: Bool, domains: [String], home: ProfileHomeInfo?,
-    application: ApplicationInfo? = nil, identityKey: [UInt8]) {
+    application: ApplicationInfo? = nil, recommendedTraits: [String]? = nil,
+    identityKey: [UInt8]) {
     self.id = id; self.kind = kind; self.generation = generation; self.revision = revision
     self.notBefore = notBefore; self.expiresAt = expiresAt; self.lapsed = lapsed
     self.domains = domains; self.home = home; self.application = application
+    self.recommendedTraits = recommendedTraits
     self.identityKey = identityKey
   }
 }
@@ -267,13 +271,16 @@ private func parseVersion(_ text: String) throws -> Int64 {
     }
     var application: ApplicationInfo?
     if case .application(let content) = profile.content { application = ApplicationInfo(content) }
+    var recommendedTraits: [String]?
+    if case .bot(let content) = profile.content { recommendedTraits = content.recommendedTraits }
     return ProfileInfo(id: profile.id.description, kind: kind,
       generation: String(profile.generation), revision: String(profile.revision),
       notBefore: String(profile.validity.notBefore), expiresAt: String(profile.validity.expiresAt),
       lapsed: !profile.validity.contains(time), domains: profile.domains.map { $0.name },
       home: profile.home.map {
         ProfileHomeInfo(dc: $0.dc.description, account: $0.account.map(String.init), epoch: String($0.epoch))
-      }, application: application, identityKey: profile.identityKey.key.encoding)
+      }, application: application, recommendedTraits: recommendedTraits,
+      identityKey: profile.identityKey.key.encoding)
   } catch {
     throw JSException(message: blahBridgeError(error))
   }

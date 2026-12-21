@@ -20,15 +20,17 @@ export type BlahErrorCode = 'invalidProfile' | 'invalidName' | 'wrongHome' | 'in
 type OptionalIdentityField = 'dc' | 'dcDomain' | 'generation' | 'profile'
   | 'account' | 'device' | 'challenge' | 'query' | 'keyID' | 'sessionID' | 'expiresAt'
   | 'challengeKind' | 'approvedChallenge' | 'domains' | 'fields' | 'actorProfile' | 'dcProfile'
-  | 'application' | 'profileLifetime' | 'deviceLifetime';
+  | 'application' | 'recommendedTraits' | 'profileLifetime' | 'deviceLifetime';
 type InputValue<T> = T extends number[] ? number[] | Uint8Array : T;
 type IdentityInputFields = {[K in keyof IdentityRequest]: K extends 'application'
   ? ApplicationInput | null : InputValue<IdentityRequest[K]>};
 export type IdentityInput = Omit<IdentityInputFields, OptionalIdentityField>
   & Partial<{[K in OptionalIdentityField]: IdentityInputFields[K] | undefined}>;
-export type IdentityResult = Omit<BridgeIdentityResult, 'application'> & {
+export type IdentityResult = Omit<BridgeIdentityResult, 'application' | 'recommendedTraits'> & {
   /** Decoded content; non-null exactly when the operated profile is an `application`. */
   application: ApplicationInfo | null;
+  /** Recommended bot trait slugs; non-null exactly when the operated profile is a `bot`. */
+  recommendedTraits: string[] | null;
 };
 
 /** Verified public facts. All integers are exact decimal strings; IDs are lowercase hex. */
@@ -45,6 +47,8 @@ export interface ProfileInfo {
   home: {dc: string; account: string | null; epoch: string} | null;
   /** Decoded content; non-null exactly when `kind` is 'application'. */
   application: ApplicationInfo | null;
+  /** Recommended bot trait slugs; non-null exactly when `kind` is 'bot'. */
+  recommendedTraits: string[] | null;
   /** The identity key's Diem encoding: pass it to `seeds.identity` or `seeds.succession`. */
   identityKey: number[];
 }

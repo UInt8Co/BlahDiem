@@ -23,16 +23,40 @@ import Testing
       ("pending", HostedContent(home: Fixture.home(), domains: [d("alice.one.example")])),
       ("allocated", HostedContent(home: Fixture.home(account: 42), domains: [d("a.example"), d("b.example")])),
     ]
+    let decodeBot: ([UInt8]) throws -> Void = { _ = try BotProfile(encoding: $0) }
     for (label, content) in hosted {
       try samples.valid("user-profile", "user-\(label)",
         await BasicIdentity<UserProfile>(content, using: backend).profile.encoding, decodeUser)
       try samples.valid("bot-profile", "bot-\(label)",
-        await BasicIdentity<BotProfile>(content, using: backend).profile.encoding) { _ = try BotProfile(encoding: $0) }
+        await BasicIdentity<BotProfile>(.init(content), using: backend).profile.encoding, decodeBot)
       try samples.valid("channel-profile", "channel-\(label)",
         await BasicIdentity<ChannelProfile>(content, using: backend).profile.encoding, decodeChannel)
     }
+    let botWithTraits = try await BasicIdentity<BotProfile>(
+      .init(hosted[2].1, recommendedTraits: ["guestchat", "message_hook"]), using: backend).profile.encoding
+    try samples.valid("bot-profile", "bot-traits", botWithTraits, decodeBot)
+    try samples.valid("bot-profile", "bot-successor-with-traits",
+      await BasicIdentity<BotProfile>(.init(home: Fixture.home(account: 42),
+        domains: [d("a.example")], predecessor: Digest(hashing: [1]),
+        recommendedTraits: ["connect", "guestchat"]), using: backend).profile.encoding, decodeBot)
     let user = try await BasicIdentity<UserProfile>(hosted[2].1, using: backend).profile.encoding
     let channel = try await BasicIdentity<ChannelProfile>(hosted[2].1, using: backend).profile.encoding
+    try samples.valid("user-profile", "user-traits-ignored-as-unknown",
+      user.editingBlah { $0[.unsigned(3)] = .array([.text("guestchat")]) }, decodeUser)
+    try samples.invalid("bot-profile", "bot-traits-null",
+      botWithTraits.editingBlah { $0[.unsigned(3)] = .null }, decodeBot)
+    try samples.invalid("bot-profile", "bot-traits-empty",
+      botWithTraits.editingBlah { $0[.unsigned(3)] = .array([]) }, decodeBot)
+    try samples.invalid("bot-profile", "bot-traits-duplicate",
+      botWithTraits.editingBlah { $0[.unsigned(3)] = .array([.text("guestchat"), .text("guestchat")]) }, decodeBot)
+    try samples.invalid("bot-profile", "bot-traits-uppercase",
+      botWithTraits.editingBlah { $0[.unsigned(3)] = .array([.text("GuestChat")]) }, decodeBot)
+    try samples.invalid("bot-profile", "bot-traits-invalid-char",
+      botWithTraits.editingBlah { $0[.unsigned(3)] = .array([.text("bad-trait")]) }, decodeBot)
+    try samples.invalid("bot-profile", "bot-traits-too-many",
+      botWithTraits.editingBlah { $0[.unsigned(3)] = .array((0...16).map { .text("t\($0)") }) }, decodeBot)
+    try samples.invalid("bot-profile", "bot-traits-non-string",
+      botWithTraits.editingBlah { $0[.unsigned(3)] = .array([.unsigned(1)]) }, decodeBot)
     try samples.valid("user-profile", "user-unknown-keys",
       user.editingBlah { $0[.unsigned(9)] = .text("future"); $0[.text("org.example.x")] = .unsigned(1) }, decodeUser)
     try samples.valid("user-profile", "user-other-application",
@@ -446,7 +470,7 @@ import Testing
     }, accept)
     try samples.invalid("blah-device-link-grant", "grant-metadata-text",
       grant(withMetadata) { $0[.text("com.blahim")] = .text("x") }, accept)
-    let bot = try await BasicIdentity<BotProfile>(hosted[2].1, using: backend).profile.encoding
+    let bot = try await BasicIdentity<BotProfile>(.init(hosted[2].1), using: backend).profile.encoding
     try samples.invalid("blah-device-link-grant", "grant-of-bot",
       grant(plain) { $0[.unsigned(2)] = .bytes(bot) }, accept)
 

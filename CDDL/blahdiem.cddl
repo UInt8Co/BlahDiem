@@ -98,7 +98,14 @@ profile-kind-community = 7
 ; identity it succeeded at key 2, from its first profile on; its home DC keeps the
 ; succession record itself.
 user-field = hosted-field<profile-kind-user, 1..9007199254740990>
-bot-field = hosted-field<profile-kind-bot, 1..9007199254740990>
+bot-field = {
+  0: profile-kind-bot,
+  1: home<1..9007199254740990> / null,
+  ? 2: digest,                     ; the predecessor's identity ID
+  ? 3: [1*16 bot-trait],           ; recommended traits, distinct
+  blah-unknown<3>,
+}
+bot-trait = tstr .regexp "[a-z][a-z0-9_]{0,63}"
 channel-field = hosted-field<profile-kind-channel, 1..997852516351>
 community-field = hosted-field<profile-kind-community, 1002147483649..2999999999999>
 sticker-set-field = hosted-field<profile-kind-sticker-set, 1..9223372036854775806>

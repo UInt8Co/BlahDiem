@@ -106,28 +106,117 @@ public struct BotProfile: BlahProfile {
   public static let cborKeyKind: UInt64 = UserProfile.cborKeyKind
   public static let cborKeyHome: UInt64 = UserProfile.cborKeyHome
   public static let cborKeyPredecessor: UInt64 = UserProfile.cborKeyPredecessor
+  public static let cborKeyRecommendedTraits: UInt64 = cborKeyPredecessor + 1
+
+  public static let maximumRecommendedTraits = 16
+  public static let maximumTraitBytes = 64
+
+  public struct Content: Hashable, Sendable {
+    public var home: Home?
+    /// The domains that serve the profile. Every one is a public username candidate.
+    public var domains: [DomainName]
+    /// The identity ID this identity succeeded, if any; see ``HostedContent/predecessor``.
+    public var predecessor: Digest?
+    /// Trait slugs the bot developer recommends DC operators grant to this bot.
+    public var recommendedTraits: [String]
+
+    public init(
+      home: Home?, domains: [DomainName] = [], predecessor: Digest? = nil,
+      recommendedTraits: [String] = []
+    ) {
+      self.home = home
+      self.domains = domains
+      self.predecessor = predecessor
+      self.recommendedTraits = recommendedTraits
+    }
+
+    public init(_ hosted: HostedContent, recommendedTraits: [String] = []) {
+      self.home = hosted.home
+      self.domains = hosted.domains
+      self.predecessor = hosted.predecessor
+      self.recommendedTraits = recommendedTraits
+    }
+
+    /// The first domain. Setting this replaces the domain list with that one name.
+    public var username: DomainName? {
+      get { domains.first }
+      set { domains = newValue.map { [$0] } ?? [] }
+    }
+  }
 
   public let record: ProfileRecord
-  public let content: HostedContent
+  public let content: Content
 
   public init(record: ProfileRecord) throws(BlahError) {
-    content = try HostedRecord.decode(record.fields, kind: .bot)
+    content = try Self.decode(record.fields)
     self.record = record
   }
 
-  public static func fields(for content: HostedContent) throws(BlahError) -> ProfileFields {
-    try HostedRecord.encode(content, kind: .bot)
+  static func decode(_ fields: ProfileFields) throws(BlahError) -> Content {
+    let e = BlahError.invalidProfile
+    let hosted = try HostedRecord.decode(fields, kind: .bot)
+    let map = try HostedRecord.blah(fields)
+    var traits: [String] = []
+    if let value = map[cborKeyRecommendedTraits] {
+      let entries = try value.array(e)
+      guard (1...maximumRecommendedTraits).contains(entries.count) else { throw e }
+      traits.reserveCapacity(entries.count)
+      for entry in entries { traits.append(try entry.text(e)) }
+      try validateRecommendedTraits(traits)
+    }
+    return Content(hosted, recommendedTraits: traits)
   }
 
-  public static func content(_ content: HostedContent, replacingDomains domains: [DomainName])
-    throws(BlahError) -> HostedContent
+  public static func fields(for content: Content) throws(BlahError) -> ProfileFields {
+    try validateRecommendedTraits(content.recommendedTraits)
+    var fields = try HostedRecord.encode(
+      HostedContent(home: content.home, domains: content.domains, predecessor: content.predecessor),
+      kind: .bot)
+    if !content.recommendedTraits.isEmpty {
+      var blah = try HostedRecord.blah(fields)
+      blah[cborKeyRecommendedTraits] = .array(content.recommendedTraits.map { .text($0) })
+      fields = HostedRecord.fields(domains: content.domains, blah: blah.fields)
+    }
+    return fields
+  }
+
+  public static func content(_ content: Content, replacingDomains domains: [DomainName])
+    throws(BlahError) -> Content
   {
-    try HostedRecord.replacing(content, domains: domains, kind: .bot)
+    let hosted = try HostedRecord.replacing(
+      HostedContent(home: content.home, domains: content.domains, predecessor: content.predecessor),
+      domains: domains, kind: .bot)
+    try validateRecommendedTraits(content.recommendedTraits)
+    return Content(hosted, recommendedTraits: content.recommendedTraits)
+  }
+
+  /// Validates that `traits` contains at most ``maximumRecommendedTraits`` distinct
+  /// slugs matching `[a-z][a-z0-9_]{0,63}`.
+  static func validateRecommendedTraits(_ traits: [String]) throws(BlahError) {
+    guard traits.count <= maximumRecommendedTraits, Set(traits).count == traits.count else {
+      throw .invalidProfile
+    }
+    for trait in traits {
+      guard isValidTrait(trait) else { throw .invalidProfile }
+    }
+  }
+
+  /// Whether `trait` matches `[a-z][a-z0-9_]{0,63}`.
+  public static func isValidTrait(_ trait: String) -> Bool {
+    let utf8 = Array(trait.utf8)
+    guard (1...maximumTraitBytes).contains(utf8.count) else { return false }
+    let first = utf8[0]
+    guard (0x61...0x7A).contains(first) else { return false }
+    return utf8.dropFirst().allSatisfy {
+      (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == 0x5F
+    }
   }
 
   public var home: Home? { content.home }
   /// The first domain.
   public var username: DomainName? { content.username }
+  /// Trait slugs the bot developer recommends DC operators grant.
+  public var recommendedTraits: [String] { content.recommendedTraits }
 }
 
 /// A channel's or supergroup's profile.
@@ -254,7 +343,7 @@ public enum AnyBlahProfile: BlahProfile {
   /// The content of any Blah profile, by kind.
   public enum Content: Hashable, Sendable {
     case user(HostedContent)
-    case bot(HostedContent)
+    case bot(BotProfile.Content)
     case channel(HostedContent)
     case community(HostedContent)
     case stickerSet(StickerSetProfile.Content)
@@ -265,7 +354,7 @@ public enum AnyBlahProfile: BlahProfile {
     public init(fields: ProfileFields) throws(BlahError) {
       switch try HostedRecord.kind(of: fields) {
       case .user: self = .user(try HostedRecord.decode(fields, kind: .user))
-      case .bot: self = .bot(try HostedRecord.decode(fields, kind: .bot))
+      case .bot: self = .bot(try BotProfile.decode(fields))
       case .channel: self = .channel(try HostedRecord.decode(fields, kind: .channel))
       case .community: self = .community(try HostedRecord.decode(fields, kind: .community))
       case .stickerSet:

@@ -84,8 +84,12 @@ signer alone while keeping other Diem applications' fields intact. `inspect`, `r
 published with legacy `EdDSA` or `ES256` client keys can still be renewed, enrolled or
 manage devices, while `domains` refuses until those keys are replaced via `update`.
 `account`, `home`, `repoint` and `prove` reject with `wrongHome`, and `succeed` rejects
-with `invalidProfile` (`update` is refused for non-application kinds with
-`invalidProfile`).
+with `invalidProfile` (`update` is accepted only for `application` and for `bot` with
+`recommendedTraits`, and rejected for other kinds with `invalidProfile`).
+For `kind: 'bot'`, `create` and `update` accept `recommendedTraits` (up to 16 distinct slugs
+matching `[a-z][a-z0-9_]{0,63}`); `renew`, `enroll`, `domains`, `account`, `repoint`,
+`addDevice`, `removeDevice` and `succeed` preserve them verbatim, and `IdentityResult` and
+`ProfileInfo` return them as `recommendedTraits` (`null` for other kinds).
 
 An existing DC profile is also accepted as a `user` (or `dc`) identity for inspection,
 device management, renewal and proofs. It remains a DC profile, permanently hosted by
@@ -154,6 +158,7 @@ successor algorithm, or a DC or application profile, is `invalidProfile`.
   boundaries); see `ApplicationInfo` in `diem.d.ts`. OAuth client keys are `ES384`; stored
   profiles may still list `EdDSA` and `ES256` keys, which display but new content refuses.
   Profile verification applies no cutoff: legacy profiles keep verifying for display.
+  `recommendedTraits` is non-null only for bot profiles and lists the signed trait slugs.
   This is a stateless check: callers bind the result to the expected identity and
   retain monotonic generation/revision floors. Listed domains are signed claims,
   not proof of current domain control; `lapsed` describes the profile window only.

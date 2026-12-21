@@ -58,7 +58,7 @@ import Testing
   @Test func acceptsEveryHostedKind() async throws {
     let hosted = HostedContent(home: home(), domains: [domain])
     let contents: [AnyBlahProfile.Content] = [
-      .user(hosted), .bot(hosted), .channel(hosted),
+      .user(hosted), .bot(.init(hosted, recommendedTraits: ["guestchat", "message_hook"])), .channel(hosted),
       .community(.init(home: home(account: 1_002_147_483_649), domains: [domain])),
       .stickerSet(.init(home: home(), shortName: domain)),
     ]
@@ -67,6 +67,9 @@ import Testing
       try await accept(c)
       #expect(c.new.content.predecessor == c.old.id && c.new.domains == c.old.domains)
       #expect(c.new.home == c.old.home && c.new.identityKey.key.algorithm == .mlDSA87)
+      if case .bot(let oldBot) = c.old.content, case .bot(let newBot) = c.new.content {
+        #expect(newBot.recommendedTraits == oldBot.recommendedTraits)
+      }
     }
   }
 
@@ -164,7 +167,7 @@ import Testing
     var c = try await succeed(.user(hosted))
     var content = hosted
     content.predecessor = c.old.id
-    c.new = try await successor(.bot(content), identityKey: c.key)
+    c.new = try await successor(.bot(.init(content)), identityKey: c.key)
     await #expect(throws: BlahError.invalidProfile) { try await accept(c) }
     for predecessor in [nil, Digest(hashing: [1])] {
       content.predecessor = predecessor

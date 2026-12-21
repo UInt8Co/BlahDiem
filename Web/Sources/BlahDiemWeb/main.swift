@@ -40,8 +40,10 @@ import JavaScriptEventLoop
   public let dcProfile: [UInt8]?
   /// Application profile content, for `kind: "application"` on `create` and `update`.
   public let application: ApplicationInfo?
+  /// Recommended bot trait slugs, for `kind: "bot"` on `create` and `update`.
+  public let recommendedTraits: [String]?
 
-  public init(operation: String, domain: String, profile: [UInt8], now: Double, dc: [UInt8]? = nil, dcDomain: String? = nil, generation: String? = nil, profileLifetime: Double, deviceLifetime: Double, account: String?, device: [UInt8]?, challenge: [UInt8]?, query: [UInt8]?, keyID: String?, sessionID: String?, expiresAt: Double?, kind: String, challengeKind: String?, approvedChallenge: [UInt8]?, domains: [String]? = nil, fields: [UInt8]? = nil, actorProfile: [UInt8]? = nil, dcProfile: [UInt8]? = nil, application: ApplicationInfo? = nil) {
+  public init(operation: String, domain: String, profile: [UInt8], now: Double, dc: [UInt8]? = nil, dcDomain: String? = nil, generation: String? = nil, profileLifetime: Double, deviceLifetime: Double, account: String?, device: [UInt8]?, challenge: [UInt8]?, query: [UInt8]?, keyID: String?, sessionID: String?, expiresAt: Double?, kind: String, challengeKind: String?, approvedChallenge: [UInt8]?, domains: [String]? = nil, fields: [UInt8]? = nil, actorProfile: [UInt8]? = nil, dcProfile: [UInt8]? = nil, application: ApplicationInfo? = nil, recommendedTraits: [String]? = nil) {
     self.operation = operation
     self.domain = domain
     self.profile = profile
@@ -66,6 +68,7 @@ import JavaScriptEventLoop
     self.actorProfile = actorProfile
     self.dcProfile = dcProfile
     self.application = application
+    self.recommendedTraits = recommendedTraits
   }
 }
 
@@ -97,8 +100,10 @@ import JavaScriptEventLoop
   public let devices: [DeviceInfo]
   /// Decoded content, present only for `application` profiles.
   public let application: ApplicationInfo?
+  /// Recommended bot trait slugs, present only for `bot` profiles.
+  public let recommendedTraits: [String]?
 
-  public init(id: String, namespace: String, domains: [String], profile: [UInt8], proof: [UInt8], account: String, notBefore: Double, expiresAt: Double, devices: [DeviceInfo], application: ApplicationInfo? = nil) {
+  public init(id: String, namespace: String, domains: [String], profile: [UInt8], proof: [UInt8], account: String, notBefore: Double, expiresAt: Double, devices: [DeviceInfo], application: ApplicationInfo? = nil, recommendedTraits: [String]? = nil) {
     self.id = id
     self.namespace = namespace
     self.domains = domains
@@ -109,6 +114,7 @@ import JavaScriptEventLoop
     self.expiresAt = expiresAt
     self.devices = devices
     self.application = application
+    self.recommendedTraits = recommendedTraits
   }
 }
 
@@ -128,6 +134,9 @@ JavaScriptEventLoop.installGlobalExecutor()
       else { throw BlahError.invalidProfile }
       guard input.application == nil
         || (input.kind == "application" && (input.operation == "create" || input.operation == "update"))
+      else { throw BlahError.invalidProfile }
+      guard input.recommendedTraits == nil
+        || (input.kind == "bot" && (input.operation == "create" || input.operation == "update"))
       else { throw BlahError.invalidProfile }
       guard input.fields == nil || input.operation == "create"
         || (input.kind == "application" && input.operation == "update")
@@ -191,6 +200,7 @@ JavaScriptEventLoop.installGlobalExecutor()
           guard let dc else { throw BlahError.invalidProfile }
           var created: HostedProfile
           if let fields = input.fields {
+            guard input.recommendedTraits == nil else { throw BlahError.invalidProfile }
             // Exactly the caller's content, whatever its home epoch and account; only the
             // home delegation is re-stamped, as `renew` does.
             created = try HostedProfile(AnyBlahProfile.Content(fields: ProfileFields(encoding: fields)), kind: kind)
@@ -200,7 +210,8 @@ JavaScriptEventLoop.installGlobalExecutor()
           } else {
             created = try HostedProfile(kind: kind,
               home: Home(dc: dc, epoch: 1, expiresAt: backend.now + deviceLifetime),
-              domains: [DomainName(domain)])
+              domains: [DomainName(domain)],
+              recommendedTraits: input.recommendedTraits ?? [])
           }
           content = try created.content
         }
@@ -246,9 +257,23 @@ JavaScriptEventLoop.installGlobalExecutor()
           updated = try h.content
         }
       case "update":
-        guard isApplication else { throw BlahError.invalidProfile }
-        updated = .application(try applicationContent(
-          input: input, existingDomains: identity.profile.domains, requireListedDomain: nil))
+        if isApplication {
+          updated = .application(try applicationContent(
+            input: input, existingDomains: identity.profile.domains, requireListedDomain: nil))
+        } else if kind == "bot", let traits = input.recommendedTraits, let h = hosted {
+          let nextDomains: [DomainName]
+          if let names = input.domains {
+            guard !names.isEmpty else { throw BlahError.invalidName }
+            nextDomains = try names.map { try DomainName($0) }
+          } else {
+            nextDomains = h.domains
+          }
+          updated = .bot(BotProfile.Content(
+            home: h.home, domains: nextDomains, predecessor: identity.profile.content.predecessor,
+            recommendedTraits: traits))
+        } else {
+          throw BlahError.invalidProfile
+        }
       case "home":
         // A home change is a new hosting: a later epoch at `dc`, which allocates its own account.
         guard var h = hosted, let home = h.home, let dc, kind == "user", home.dc != dc, home.epoch < UInt64.max
@@ -313,12 +338,17 @@ JavaScriptEventLoop.installGlobalExecutor()
       if case .application(let content) = identity.profile.content {
         application = ApplicationInfo(content)
       }
+      var recommendedTraits: [String]? = nil
+      if case .bot(let content) = identity.profile.content {
+        recommendedTraits = content.recommendedTraits
+      }
       return IdentityResult(id: identity.id.description, namespace: namespace, domains: identity.profile.domains.map { $0.name },
         profile: identity.profile.encoding, proof: proof,
         account: identity.profile.home?.account.map(String.init) ?? "",
         notBefore: Double(identity.profile.validity.notBefore),
         expiresAt: Double(identity.profile.validity.expiresAt),
-        devices: deviceInfo(identity), application: application)
+        devices: deviceInfo(identity), application: application,
+        recommendedTraits: recommendedTraits)
     } catch {
       throw JSException(message: blahBridgeError(error))
     }

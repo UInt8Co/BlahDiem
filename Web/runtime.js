@@ -10,7 +10,7 @@ import {blahLinkProtocol} from './device-link-protocol.js';
 const operations = new Set(['create', 'enroll', 'inspect', 'renew', 'update', 'account', 'home', 'domains', 'addDevice', 'removeDevice', 'prove', 'succeed', 'repoint']);
 const kinds = new Set(['user', 'channel', 'community', 'bot', 'stickerSet', 'dc', 'application']);
 const challengeKinds = new Set(['invocation', 'login', 'oauthConsent', 'accountLink', 'dcAdmin']);
-const optional = ['dc', 'dcDomain', 'generation', 'account', 'device', 'challenge', 'query', 'keyID', 'sessionID', 'expiresAt', 'challengeKind', 'approvedChallenge', 'domains', 'fields', 'actorProfile', 'dcProfile', 'application'];
+const optional = ['dc', 'dcDomain', 'generation', 'account', 'device', 'challenge', 'query', 'keyID', 'sessionID', 'expiresAt', 'challengeKind', 'approvedChallenge', 'domains', 'fields', 'actorProfile', 'dcProfile', 'application', 'recommendedTraits'];
 
 function plainObject(value, name) {
   if(typeof value !== 'object' || value === null || Array.isArray(value)) throw new TypeError(`Invalid ${name}`);
@@ -105,6 +105,13 @@ export async function createDiem(wasmURL = new URL('./diem.wasm', import.meta.ur
       }
       if(request.dc !== null && request.dc.length !== 32) throw new TypeError('Invalid home identity');
       request.application = normalizeApplication(request.application);
+      if(request.recommendedTraits !== null) {
+        if(!Array.isArray(request.recommendedTraits) || request.recommendedTraits.length > 16 ||
+          request.recommendedTraits.some(value => typeof value !== 'string' || value.length > 64)) {
+          throw new TypeError('Invalid recommendedTraits');
+        }
+        request.recommendedTraits = [...request.recommendedTraits];
+      }
       for(const name of ['keyID', 'sessionID', 'account']) {
         if(request[name] !== null && (typeof request[name] !== 'string' || !/^[0-9]{1,20}$/.test(request[name]))) {
           throw new TypeError(`Invalid ${name}`);

@@ -11,7 +11,7 @@ import Testing
       expiresAt: backend.now + 3600, account: 42)
     let hosted = HostedContent(home: home, domains: domains)
     let contents: [AnyBlahProfile.Content] = [
-      .user(hosted), .channel(hosted), .bot(hosted),
+      .user(hosted), .channel(hosted), .bot(.init(hosted, recommendedTraits: ["guestchat", "message_hook"])),
       .stickerSet(.init(home: home, shortName: domains[0])),
       .dc(.init(domains: domains, endpoints: [.init(host: "dc.example", port: 443, tls: true)],
         bidcomEndpoints: [], transportPublicKey: "rsa")),

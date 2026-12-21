@@ -51,7 +51,9 @@ extension AnyBlahProfile.Content {
     case .user(let c):
       self = .user(HostedContent(home: successorHome, domains: c.domains, predecessor: predecessor.id))
     case .bot(let c):
-      self = .bot(HostedContent(home: successorHome, domains: c.domains, predecessor: predecessor.id))
+      self = .bot(BotProfile.Content(
+        home: successorHome, domains: c.domains, predecessor: predecessor.id,
+        recommendedTraits: c.recommendedTraits))
     case .channel(let c):
       self = .channel(HostedContent(home: successorHome, domains: c.domains, predecessor: predecessor.id))
     case .community(let c):
@@ -66,7 +68,8 @@ extension AnyBlahProfile.Content {
   /// The identity ID a hosted identity succeeded; nil for a DC or application.
   public var predecessor: Digest? {
     switch self {
-    case .user(let c), .bot(let c), .channel(let c), .community(let c): c.predecessor
+    case .user(let c), .channel(let c), .community(let c): c.predecessor
+    case .bot(let c): c.predecessor
     case .stickerSet(let c): c.predecessor
     case .dc, .application: nil
     }

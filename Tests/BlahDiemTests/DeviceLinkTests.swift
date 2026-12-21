@@ -15,7 +15,7 @@ import Testing
     async throws -> BasicIdentity<AnyBlahProfile>
   {
     let content = HostedContent(home: home, domains: [domain])
-    return try await BasicIdentity(user ? .user(content) : .bot(content),
+    return try await BasicIdentity(user ? .user(content) : .bot(.init(content)),
       identityKey: seed.identityKey(.mlDSA87, using: backend),
       deviceKey: .generate(using: backend), using: backend)
   }

@@ -53,7 +53,7 @@ import Testing
     let original = try DomainName("original.example")
     for content: AnyBlahProfile.Content in [
       .user(.init(home: home, domains: [original])),
-      .bot(.init(home: home, domains: [original])),
+      .bot(.init(home: home, domains: [original], recommendedTraits: ["guestchat"])),
       .channel(.init(home: home, domains: [original])),
       .community(.init(home: Fixture.home(account: 2_999_999_999_999), domains: [original])),
     ] {

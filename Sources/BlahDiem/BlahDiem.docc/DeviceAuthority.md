@@ -49,7 +49,9 @@ Diem owns every integer key of its records. Blah's application ID is `com.blahim
   of Blah's integer keys. Key 0 is the profile kind (1 user, 2 channel, 3 bot,
   4 sticker set, 5 DC, 6 application, 7 community). User, bot, channel, community and
   sticker-set maps hold the ``Home`` or null at key 1 and, in a successor identity, the
-  predecessor's identity ID at key 2 (see <doc:DeviceAuthority#Replacing-an-identity-key>). A DC map holds client endpoints at 2, BIDCOM endpoints at 3,
+  predecessor's identity ID at key 2 (see <doc:DeviceAuthority#Replacing-an-identity-key>).
+  A bot map may also list recommended trait slugs at key 3 (1 to 16 distinct slugs matching
+  `[a-z][a-z0-9_]{0,63}`, omitted when empty). A DC map holds client endpoints at 2, BIDCOM endpoints at 3,
   the transport key at 4, the namespace generation at 5 and, in a successor DC, its
   succession record at 6; an application map holds the
   name at 2, download URL 3, bot 4, OAuth 5, push 6 and versions 7. Each type's
@@ -131,6 +133,8 @@ A hosted identity names its ``Home``: the DC's identity ID, the epoch of the hos
 and, once allocated, the account number. A later epoch is a new account. Every domain
 of a user, bot, channel or community profile is a public username candidate; a sticker
 set has exactly one, its short name. Verification and activation belong to the home DC.
+A bot profile may also carry `recommendedTraits` (key 3) to signal capabilities it asks
+its home DC's operators to grant; the recommendation grants nothing on its own.
 
 A ``DCProfile`` advertises client and BIDCOM endpoints, the RSA transport key and
 database namespace generation, and at least one discovery domain. It also represents a

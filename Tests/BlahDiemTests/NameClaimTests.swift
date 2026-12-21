@@ -26,15 +26,58 @@ import Testing
   @Test func profileDomainsAreDistinctAndKindsLimitTheirCount() async throws {
     let one = try DomainName("helper.one.example")
     var identity = try await BasicIdentity<BotProfile>(
-      HostedContent(home: Fixture.home(account: 1_000_002), domains: [one]), using: backend)
+      .init(home: Fixture.home(account: 1_000_002), domains: [one]), using: backend)
     #expect(try BotProfile(encoding: identity.profile.encoding) == identity.profile)
     await #expect(throws: BlahError.invalidName) {
-      try await identity.update(HostedContent(home: nil, domains: [one, one]))
+      try await identity.update(.init(home: nil, domains: [one, one]))
     }
     let many = try (0...ProfileFields.maximumDomains).map { try DomainName("d\($0).example") }
     await #expect(throws: BlahError.invalidName) {
-      try await identity.update(HostedContent(home: nil, domains: many))
+      try await identity.update(.init(home: nil, domains: many))
     }
+  }
+
+  @Test func botRecommendedTraitsRoundTripValidateAndSurviveDomainEdits() async throws {
+    let one = try DomainName("helper.one.example")
+    let two = try DomainName("helper2.one.example")
+    let emptyContent = BotProfile.Content(home: Fixture.home(account: 1_000_002), domains: [one])
+    let emptyFields = try BotProfile.fields(for: emptyContent)
+    #expect(emptyFields.blah[BotProfile.cborKeyRecommendedTraits] == nil)
+
+    let traits = ["guestchat", "message_hook", "custom_trait_1"]
+    var identity = try await BasicIdentity<BotProfile>(
+      BotProfile.Content(home: Fixture.home(account: 1_000_002), domains: [one], recommendedTraits: traits),
+      using: backend)
+    let decoded = try BotProfile(encoding: identity.profile.encoding)
+    #expect(decoded.recommendedTraits == traits)
+    #expect(try decoded.record.fields.blah[BotProfile.cborKeyRecommendedTraits]
+      == .array(traits.map { .text($0) }))
+
+    let replaced = try BotProfile.content(decoded.content, replacingDomains: [two])
+    #expect(replaced.recommendedTraits == traits && replaced.domains == [two])
+    let renewed = try await identity.renew()
+    #expect(renewed.recommendedTraits == traits)
+
+    for bad in [
+      ["GuestChat"], ["1abc"], ["has-dash"], ["has space"], [""],
+      [String(repeating: "a", count: 65)],
+      ["guestchat", "guestchat"],
+      (0...16).map { "t\($0)" },
+    ] {
+      #expect(throws: BlahError.invalidProfile) {
+        try BotProfile.fields(for: .init(home: nil, domains: [one], recommendedTraits: bad))
+      }
+    }
+    let maxValid = (0..<16).map { "trait_\($0)" }
+    let maxProfile = try await BasicIdentity<BotProfile>(
+      .init(home: Fixture.home(account: 1_000_003), domains: [one], recommendedTraits: maxValid),
+      using: backend)
+    #expect(try BotProfile(encoding: maxProfile.profile.encoding).recommendedTraits == maxValid)
+    let edge = [String(repeating: "z", count: 64), "a"]
+    let edgeProfile = try await BasicIdentity<BotProfile>(
+      .init(home: Fixture.home(account: 1_000_004), domains: [one], recommendedTraits: edge),
+      using: backend)
+    #expect(try BotProfile(encoding: edgeProfile.profile.encoding).recommendedTraits == edge)
   }
 
   @Test func accountNumbersComeFromEachKindsOwnSpace() async throws {
