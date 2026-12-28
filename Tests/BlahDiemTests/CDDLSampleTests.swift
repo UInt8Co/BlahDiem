@@ -47,8 +47,11 @@ import Testing
       botWithTraits.editingBlah { $0[.unsigned(3)] = .null }, decodeBot)
     try samples.invalid("bot-profile", "bot-traits-empty",
       botWithTraits.editingBlah { $0[.unsigned(3)] = .array([]) }, decodeBot)
-    try samples.invalid("bot-profile", "bot-traits-duplicate",
-      botWithTraits.editingBlah { $0[.unsigned(3)] = .array([.text("guestchat"), .text("guestchat")]) }, decodeBot)
+    // CDDL cannot say that array items are distinct, so only the decoder refuses this one.
+    let duplicateTraits = try botWithTraits.editingBlah {
+      $0[.unsigned(3)] = .array([.text("guestchat"), .text("guestchat")])
+    }
+    #expect(throws: (any Error).self) { try decodeBot(duplicateTraits) }
     try samples.invalid("bot-profile", "bot-traits-uppercase",
       botWithTraits.editingBlah { $0[.unsigned(3)] = .array([.text("GuestChat")]) }, decodeBot)
     try samples.invalid("bot-profile", "bot-traits-invalid-char",
