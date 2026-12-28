@@ -11,6 +11,7 @@ public struct DCProfile: BlahProfile {
   public static let cborKeyTransportPublicKey: UInt64 = cborKeyBIDCOMEndpoints + 1
   public static let cborKeyNamespaceGeneration: UInt64 = cborKeyTransportPublicKey + 1
   public static let cborKeySuccession: UInt64 = cborKeyNamespaceGeneration + 1
+  public static let cborKeyMediaEndpoints: UInt64 = cborKeySuccession + 1
 
   /// The transport carrying MTProto; TLS is independent of the transport.
   public enum Transport: UInt64, Sendable {
@@ -62,11 +63,15 @@ public struct DCProfile: BlahProfile {
     /// revision on, unchanged. Decoding checks its structure and that its successor is the
     /// profile's identity key; ``DCProfile/verifiedSuccession(using:)`` verifies it.
     public var succession: IdentitySuccession?
+    /// Extra MTProto endpoints for file traffic only (Telegram's `media_only`). They never
+    /// replace ``endpoints``: a client that does not know them sends its file requests
+    /// there. Empty when the profile lists none.
+    public var mediaEndpoints: [Endpoint]
 
     public init(
       domains: [DomainName], endpoints: [Endpoint], bidcomEndpoints: [Endpoint],
       transportPublicKey: String, namespaceGeneration: UInt64? = nil,
-      succession: IdentitySuccession? = nil
+      succession: IdentitySuccession? = nil, mediaEndpoints: [Endpoint] = []
     ) {
       self.domains = domains
       self.endpoints = endpoints
@@ -74,6 +79,7 @@ public struct DCProfile: BlahProfile {
       self.transportPublicKey = transportPublicKey
       self.namespaceGeneration = namespaceGeneration
       self.succession = succession
+      self.mediaEndpoints = mediaEndpoints
     }
 
     init(fields: ProfileFields) throws(BlahError) {
@@ -106,6 +112,12 @@ public struct DCProfile: BlahProfile {
           throw e
         }
       }
+      var mediaEndpoints: [Endpoint] = []
+      if let value = a[DCProfile.cborKeyMediaEndpoints] {
+        mediaEndpoints = try endpoints(value)
+        // No media endpoints is spelled by leaving the key out.
+        guard !mediaEndpoints.isEmpty else { throw e }
+      }
       self.init(
         domains: fields.domains,
         endpoints: try endpoints(a[DCProfile.cborKeyEndpoints]!),
@@ -113,7 +125,7 @@ public struct DCProfile: BlahProfile {
         transportPublicKey: try a[DCProfile.cborKeyTransportPublicKey]!.text(e),
         namespaceGeneration: a[DCProfile.cborKeyNamespaceGeneration]! == .null
           ? nil : try a[DCProfile.cborKeyNamespaceGeneration]!.unsigned(e),
-        succession: succession)
+        succession: succession, mediaEndpoints: mediaEndpoints)
       try validate()
     }
 
@@ -139,13 +151,16 @@ public struct DCProfile: BlahProfile {
           DCProfile.cborKeyNamespaceGeneration: namespaceGeneration.map(CBOR.unsigned) ?? .null,
         ]
         if let succession { blah[DCProfile.cborKeySuccession] = .bytes(succession.encoding) }
+        if !mediaEndpoints.isEmpty {
+          blah[DCProfile.cborKeyMediaEndpoints] = encode(mediaEndpoints)
+        }
         return HostedRecord.fields(domains: domains, blah: blah)
       }
     }
 
     private func validate() throws(BlahError) {
       try HostedRecord.validate(domains: domains, count: DCProfile.domainCount)
-      let valid = [endpoints, bidcomEndpoints].allSatisfy { list in
+      let valid = [endpoints, bidcomEndpoints, mediaEndpoints].allSatisfy { list in
         list.count <= DCProfile.maximumEndpoints && Set(list).count == list.count
           && list.allSatisfy { $0.isValid }
       }
@@ -189,6 +204,8 @@ public struct DCProfile: BlahProfile {
   public var endpoints: [Endpoint] { content.endpoints }
   /// BIDCOM endpoints for peer DCs.
   public var bidcomEndpoints: [Endpoint] { content.bidcomEndpoints }
+  /// Extra MTProto endpoints for file traffic only; see ``Content/mediaEndpoints``.
+  public var mediaEndpoints: [Endpoint] { content.mediaEndpoints }
   /// The MTProto RSA public key, PEM-encoded.
   public var transportPublicKey: String { content.transportPublicKey }
   /// The DC's database generation. A new generation starts a new client namespace.

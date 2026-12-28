@@ -156,6 +156,29 @@ import Testing
       successorDC.editingBlah { $0[.unsigned(6)] = .bytes(CBOR.record([:]).encoded) }, decodeDC)
     try samples.invalid("dc-profile", "dc-succession-null",
       successorDC.editingBlah { $0[.unsigned(6)] = .null }, decodeDC)
+    // Media endpoints sit at key 7, absent rather than empty.
+    let media = { (index: Int) in
+      DCProfile.Endpoint(host: "media\(index).one.example", port: 443, tls: true)
+    }
+    var mediaContent = dcContent
+    mediaContent.mediaEndpoints = [dcContent.endpoints[1]] + (1..<8).map(media)
+    let mediaDC = try await BasicIdentity<DCProfile>(mediaContent, using: backend).profile.encoding
+    try samples.valid("dc-profile", "dc-media-endpoints", mediaDC, decodeDC)
+    func mediaList(_ edit: @escaping (inout [CBOR]) -> Void) throws -> [UInt8] {
+      try mediaDC.editingBlah { blah in
+        var entries = try blah[.unsigned(7)]!.arrayValue()
+        edit(&entries)
+        blah[.unsigned(7)] = .array(entries)
+      }
+    }
+    try samples.valid("dc-profile", "dc-media-endpoint-single", mediaList { $0 = [$0[1]] }, decodeDC)
+    try samples.invalid("dc-profile", "dc-media-endpoints-empty", mediaList { $0 = [] }, decodeDC)
+    try samples.invalid("dc-profile", "dc-media-endpoints-too-many",
+      mediaList { $0.append(.map([.unsigned(0): .text("media8.one.example"), .unsigned(1): .unsigned(443),
+        .unsigned(2): .bool(true), .unsigned(3): .unsigned(0), .unsigned(4): .null])) }, decodeDC)
+    try samples.invalid("dc-profile", "dc-media-endpoints-null",
+      mediaDC.editingBlah { $0[.unsigned(7)] = .null }, decodeDC)
+    try samples.invalid("dc-profile", "dc-media-endpoint-not-a-map", mediaList { $0[0] = .null }, decodeDC)
     try samples.valid("dc-profile", "dc-ignored-key-1", dc.editingBlah { $0[.unsigned(1)] = .text("ignored") }, decodeDC)
     try samples.valid("dc-profile", "dc-websocket-root-path", endpoint(2, 1) { $0[.unsigned(4)] = .text("/") }, decodeDC)
     try samples.invalid("dc-profile", "dc-without-domains", dc.editingContent { $0[.unsigned(9)] = .array([]) }, decodeDC)

@@ -144,7 +144,10 @@ home can move it elsewhere. ``BlahProfile/home`` is the common hosting view used
 proofs and client namespaces. Endpoints use integer-keyed maps: transport 0 is TCP
 with a null path; transport 1 is WebSocket with an absolute HTTP path, optionally
 including a query. TLS is explicit for either transport. The endpoint lists are bounded
-and contain no duplicates; BIDCOM accepts TCP only and can be empty. Clients verify the
+and contain no duplicates; BIDCOM accepts TCP only and can be empty. A DC may also list
+``DCProfile/mediaEndpoints`` (key 7): extra MTProto endpoints, over either transport, for
+file traffic only (Telegram's `media_only`). They never replace the client endpoints, which
+serve every request, so a client that ignores the key loses nothing. Clients verify the
 profile and that it serves its discovery domain before using these values. The field
 keys and validation belong to each profile type.
 

@@ -142,7 +142,11 @@ dc-field = {
   ; profile's identity key. Set from the successor's first revision on and never changed.
   ; A DC has no home to keep the record, so its profile carries it.
   ? 6: bstr .cbor identity-succession,
-  blah-unknown<6>,
+  ; Extra MTProto endpoints for file traffic only, distinct. They never replace key 2,
+  ; which clients that do not know this key use for files too. Absent, not empty, when
+  ; there are none.
+  ? 7: [1*8 dc-endpoint],
+  blah-unknown<7>,
 }
 
 dc-endpoint = tcp-endpoint / websocket-endpoint
