@@ -1,9 +1,9 @@
 // Blah's runtime: Diem's web client (diem-web.d.ts, from the pinned diem checkout) plus
 // Blah's operations. Generic declarations are Diem's; see its Web/README.md.
-import type {IdentityRequest, IdentityResult as BridgeIdentityResult, DCSetupRequest, DCSetupResult, DCDiscoveryResult, ChallengeInfo} from './bridge-js';
+import type {IdentityRequest, IdentityResult as BridgeIdentityResult, DCSetupRequest, DCSetupResult, DCDiscoveryResult, DCEndpointInfo, ChallengeInfo} from './bridge-js';
 import type {CryptoBackend, DeviceKey, DeviceLink, DeviceLinkOpened as BaseDeviceLinkOpened,
   Hosting, Seeds, IdentitySuccessionInfo} from './diem-web';
-export type {IdentityRequest, DeviceInfo, DCSetupRequest, DCSetupResult, DCDiscoveryResult, ChallengeInfo} from './bridge-js';
+export type {IdentityRequest, DeviceInfo, DCSetupRequest, DCSetupResult, DCDiscoveryResult, DCEndpointInfo, ChallengeInfo} from './bridge-js';
 export type {CryptoBackend, DeviceKey, SeedIdentity, DeviceLinkSession, DeviceLinkInspection,
   HostingHTTPRequest, HostingHTTPResponse, HostingTransport, HostingPuzzle, HostingSolver,
   HostingTarget, HostingPolicy, HostingNamesPolicy, HostingPlanName, HostingPublished,
@@ -98,9 +98,10 @@ export interface ApplicationInput {
 /** The public MTProto `api_id` (a safe integer at least 0x40000000) and 32-hex `api_hash`. */
 export interface ApplicationWirePair {apiID: number; apiHash: string}
 
-export type DCSetupInput = Omit<DCSetupRequest, 'data' | 'profile' | 'profileLifetime' | 'deviceLifetime' | 'removeDevices' | 'succession'> & {
+export type DCSetupInput = Omit<DCSetupRequest, 'data' | 'profile' | 'profileLifetime' | 'deviceLifetime' | 'removeDevices' | 'succession' | 'mediaEndpoints'> & {
   /** Canonical CBOR of the DC's profile fields: `{9: [domains], "com.blahim": {0: 5,
-   * 2: endpoints, 3: BIDCOM endpoints, 4: transport key, 5: namespace generation}}`. */
+   * 2: endpoints, 3: BIDCOM endpoints, 4: transport key, 5: namespace generation,
+   * 7: media endpoints}}`, key 7 only when there are any. */
   data: Uint8Array | number[];
   profile?: Uint8Array | number[] | null;
   seed: Uint8Array;
@@ -112,7 +113,14 @@ export type DCSetupInput = Omit<DCSetupRequest, 'data' | 'profile' | 'profileLif
   /** With `profile`: return the successor DC's first profile, the seed's ML-DSA-87 identity
    * with the `seeds.succession` record at key 6, instead of renewing. */
   succeed?: boolean;
+  /** Extra MTProto endpoints for file traffic only (key 7): at most 8, distinct, never a
+   * replacement for `data`'s endpoints. A list replaces `data`'s key 7, and `[]` removes the
+   * media endpoints. When omitted or null, the result lists `data`'s, or else the ones
+   * `profile` already lists, also with `succeed`. */
+  mediaEndpoints?: DCMediaEndpointInput[] | null;
 };
+/** A `DCEndpointInfo` as input, where a TCP endpoint may omit its null `path`. */
+export type DCMediaEndpointInput = Omit<DCEndpointInfo, 'path'> & {path?: string | null};
 
 /** A Blah device link's joining side: a user profile homed at the expected DC. */
 export interface DeviceLinkOpened extends BaseDeviceLinkOpened {
@@ -164,7 +172,8 @@ export interface DiemClient {
   identityOperation(input: IdentityInput, crypto: CryptoBackend): Promise<IdentityResult>;
   dcSetup(input: DCSetupInput): Promise<DCSetupResult>;
   /** `pinned` is the DC identity ID (lowercase hex) the caller pinned; the result's `pin`
-   * is the ID to pin next, the successor's after a followed succession. */
+   * is the ID to pin next, the successor's after a followed succession. `mediaEndpoints` are for
+   * file traffic only, empty when the DC lists none; `endpoints` serve every request. */
   verifyDCProfile(domain: string, encoding: number[] | Uint8Array, now: number, crypto: Pick<CryptoBackend, 'verify'>,
     pinned?: string | null): Promise<DCDiscoveryResult>;
   /** Verifies stored public profiles, including lapsed ones, without domain binding.

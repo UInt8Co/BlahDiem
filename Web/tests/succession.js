@@ -74,6 +74,17 @@ export async function exerciseSuccession({diem, check, rejects}) {
   const successorRenewed = await diem.dcSetup({...setup, profile: successor.profile, now: now + 30});
   check(successorRenewed.id === successor.id && equalBytes(decode(decode(decode(successorRenewed.profile)[4])[0])['com.blahim'][6], record),
     'A successor DC keeps its record on renewal');
+  // Media endpoints (key 7) follow the DC through its succession, unless the operator replaces them.
+  const mediaOf = async result => (await diem.verifyDCProfile('dc.example.org', result.profile, now + 40, verifier))
+    .mediaEndpoints.map(endpoint => endpoint.host).join();
+  const mediaEndpoints = [{host: 'media.example.org', port: 443, tls: true, transport: 'webSocket', path: '/apiws'}];
+  const withMedia = await diem.dcSetup({...setup, profile: old, now: now + 10, mediaEndpoints});
+  const succeedMedia = extra => diem.dcSetup({...setup, profile: withMedia.profile, now: now + 20, succeed: true, ...extra});
+  const mediaSuccessor = await succeedMedia();
+  check(mediaSuccessor.id === successor.id && await mediaOf(mediaSuccessor) === 'media.example.org', 'A successor DC keeps media endpoints');
+  check(await mediaOf(await diem.dcSetup({...setup, profile: mediaSuccessor.profile, now: now + 30})) === 'media.example.org',
+    'A successor DC\'s renewal keeps media endpoints');
+  check(await mediaOf(await succeedMedia({mediaEndpoints: []})) === '', 'A succession can remove media endpoints');
   await rejects(() => diem.dcSetup({...setup, profile: successor.profile, now: now + 30, succeed: true}));
   await rejects(() => diem.dcSetup({...setup, succeed: true}));
 

@@ -107,9 +107,10 @@ successor algorithm, or a DC or application profile, is `invalidProfile`.
   profile fields as a canonical CBOR map, as signed in the Diem profile content: the
   discovery domains at key 9 and Blah's map at `"com.blahim"`:
   `{9: [domains], "com.blahim": {0: 5, 2: endpoints, 3: BIDCOM endpoints, 4: transport
-  key, 5: namespace generation}}` (`DCProfile` owns the keys inside Blah's map). Any other
-  integer key is refused. Before the Diem v5 wire, the DC fields sat at keys 16–21 of
-  `data` itself; that layout is now rejected.
+  key, 5: namespace generation, 7: media endpoints}}`, with key 7 only when there are any
+  (`DCProfile` owns the keys inside Blah's map). Any other integer key beside key 9 is
+  refused. Before the Diem v5 wire, the DC fields sat at keys 16–21 of `data` itself; that
+  layout is now rejected.
   It returns the signed public profile and its expiry (`expiresAt`, Unix seconds).
   The operator certificate's `notBefore` and `expiresAt` are in
   `devices.find(device => device.current)`. No server device is created or certified.
@@ -122,6 +123,11 @@ successor algorithm, or a DC or application profile, is `invalidProfile`.
   Only a legacy Ed25519 DC succeeds; any other predecessor is `invalidProfile`.
   Renewals of the successor keep that record unchanged; a second succession is refused. Renewal enrolls the
   provided fresh device and optionally prunes the device IDs in `removeDevices`.
+  `mediaEndpoints` optionally lists up to 8 extra MTProto endpoints for file traffic only
+  (`{host, port, tls, transport, path}`, as `verifyDCProfile` returns them), replacing key 7
+  of `data`; `[]` removes them. Without it, `data`'s are signed, or else a renewal or
+  succession keeps those of `profile`. So a server that drops its last media endpoint must
+  have its setup page pass `[]`: leaving key 7 out of `data` alone keeps them.
   Only the public signed profile is uploaded. The ephemeral setup device is forgotten
   after publication; subsequent renewal derives the identity from recovery words.
   `profileLifetime` and `deviceLifetime` are positive integer seconds, both defaulting
@@ -133,9 +139,10 @@ successor algorithm, or a DC or application profile, is `invalidProfile`.
   pinned DC identity ID (lowercase hex) once one is pinned: the profile must be that
   identity, or its successor whose verified record (key 6) names the pinned ID as its
   predecessor (else `wrongHome`). A recorded succession is followed also after the cutoff.
-  It returns the identity, profile version/digest, exact client endpoints, transport
-  public key, `pin` (the ID to pin from now on) and `predecessor` (the ID the DC succeeded,
-  or null). The caller owns HTTPS fetching, transport selection, persisting the pin and
+  It returns the identity, profile version/digest, exact client endpoints,
+  `mediaEndpoints` (for file traffic only; empty when the DC lists none), transport public
+  key, `pin` (the ID to pin from now on) and `predecessor` (the ID the DC succeeded, or
+  null). The caller owns HTTPS fetching, transport selection, persisting the pin and
   version floors; this operation only requires the `verify` crypto callback.
 - `verifyProfile(encoding, now, crypto)` verifies a stored public `user`, `channel`,
   `community`, `bot`, `stickerSet`, `dc` or `application` profile without domain binding or private keys; only

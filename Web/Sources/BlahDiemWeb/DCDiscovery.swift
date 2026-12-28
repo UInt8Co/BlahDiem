@@ -16,6 +16,19 @@ import JavaScriptKit
     self.transport = transport
     self.path = path
   }
+
+  init(_ endpoint: DCProfile.Endpoint) {
+    self.init(host: endpoint.host, port: Double(endpoint.port), tls: endpoint.tls,
+      transport: endpoint.transport == .webSocket ? "webSocket" : "tcp", path: endpoint.path)
+  }
+
+  /// The endpoint a caller supplied; the profile's own rules validate its host and path.
+  func endpoint() throws(BlahError) -> DCProfile.Endpoint {
+    guard let port = UInt16(exactly: port), transport == "tcp" || transport == "webSocket"
+    else { throw .invalidProfile }
+    return DCProfile.Endpoint(host: host, port: port, tls: tls,
+      transport: transport == "webSocket" ? .webSocket : .tcp, path: path)
+  }
 }
 
 @JS public struct DCDiscoveryResult {
@@ -32,10 +45,13 @@ import JavaScriptKit
   public let pin: String
   /// The identity this DC succeeded (its verified key 6), or nil.
   public let predecessor: String?
+  /// Extra endpoints for file traffic only (key 7); empty when the DC lists none.
+  public let mediaEndpoints: [DCEndpointInfo]
 
   public init(id: String, generation: String, revision: String, digest: String,
     namespaceGeneration: String, expiresAt: String, endpoints: [DCEndpointInfo],
-    transportPublicKey: String, pin: String, predecessor: String?) {
+    transportPublicKey: String, pin: String, predecessor: String?,
+    mediaEndpoints: [DCEndpointInfo]) {
     self.id = id
     self.generation = generation
     self.revision = revision
@@ -46,6 +62,7 @@ import JavaScriptKit
     self.transportPublicKey = transportPublicKey
     self.pin = pin
     self.predecessor = predecessor
+    self.mediaEndpoints = mediaEndpoints
   }
 }
 
@@ -76,10 +93,10 @@ import JavaScriptKit
       generation: String(dc.generation), revision: String(dc.revision),
       digest: dc.digest.description, namespaceGeneration: String(namespace),
       expiresAt: String(dc.validity.expiresAt),
-      endpoints: dc.endpoints.map { DCEndpointInfo(host: $0.host, port: Double($0.port),
-        tls: $0.tls, transport: $0.transport == .webSocket ? "webSocket" : "tcp", path: $0.path) },
+      endpoints: dc.endpoints.map { DCEndpointInfo($0) },
       transportPublicKey: dc.transportPublicKey, pin: pin.description,
-      predecessor: predecessor?.id.description)
+      predecessor: predecessor?.id.description,
+      mediaEndpoints: dc.mediaEndpoints.map { DCEndpointInfo($0) })
   } catch {
     throw JSException(message: blahBridgeError(error))
   }

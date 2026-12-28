@@ -73,6 +73,20 @@ function normalizeApplication(value) {
   return {name: app.name, downloadURL, bot, oauth, push, versions};
 }
 
+/** A DC's media endpoints: null keeps the current ones, an empty list removes them. */
+function normalizeMediaEndpoints(value) {
+  if(value == null) return null;
+  if(!Array.isArray(value) || value.length > 8) throw new TypeError('Invalid mediaEndpoints');
+  return value.map(entry => {
+    const {host, port, tls, transport, path = null} = plainObject(entry, 'media endpoint');
+    if(typeof host !== 'string' || !Number.isInteger(port) || typeof tls !== 'boolean' ||
+      (transport !== 'tcp' && transport !== 'webSocket') || (path !== null && typeof path !== 'string')) {
+      throw new TypeError('Invalid media endpoint');
+    }
+    return {host, port, tls, transport, path};
+  });
+}
+
 function backend(crypto) {
   for(const name of ['random', 'publicKey', 'sign', 'verify']) {
     if(typeof crypto?.[name] !== 'function') throw new TypeError(`Missing crypto.${name}`);
@@ -135,6 +149,7 @@ export async function createDiem(wasmURL = new URL('./diem.wasm', import.meta.ur
       if(!validTime(input?.now) || (input.succeed != null && typeof input.succeed !== 'boolean') ||
         (input.succeed && input.profile == null)) throw new TypeError('Invalid DC setup request');
       const profile = input.profile == null ? null : bytes(input.profile, 'profile');
+      const mediaEndpoints = normalizeMediaEndpoints(input.mediaEndpoints);
       // An existing DC keeps the identity its seed restores (Ed25519) until it succeeds to
       // the seed's ML-DSA-87 identity; a new one is ML-DSA-87.
       const existing = profile && (await exports.verifyProfile(profile, input.now, {verify: diem.verify})).identityKey;
@@ -146,7 +161,7 @@ export async function createDiem(wasmURL = new URL('./diem.wasm', import.meta.ur
           profileLifetime: input.profileLifetime ?? 90 * 86400,
           deviceLifetime: input.deviceLifetime ?? 90 * 86400,
           removeDevices: (input.removeDevices ?? []).map(value => bytes(value, 'device ID', 32)),
-          succession: succession && Array.from(succession)},
+          succession: succession && Array.from(succession), mediaEndpoints},
           signingBackend(identity, input.device));
       } finally { identity.signer.destroy?.(); }
     },

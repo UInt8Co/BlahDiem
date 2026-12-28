@@ -851,6 +851,51 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
   check(equal(encode(fields(renewed.profile)), dcData), 'DC fields survive renewal');
   check(renewed.expiresAt === base.now + (91 + 45) * 86400, 'Chosen DC profile lifetime');
   check(renewed.devices[0].expiresAt === base.now + (91 + 120) * 86400, 'Chosen DC certificate lifetime');
+  // Media endpoints (key 7): an optional input on creation and renewal, never dropped silently.
+  {
+    const later = base.now + 10;
+    const media = async profile => JSON.stringify((await diem.verifyDCProfile('dc.example.org', profile, later,
+      {verify: alice.verify})).mediaEndpoints.map(({host, port, tls, transport, path}) => [host, port, tls, transport, path ?? null]));
+    check(await media(created.profile) === '[]' && !(7 in blah(created.profile)), 'A DC without media endpoints has no key 7');
+    const webSocket = {host: 'media.example.org', port: 443, tls: true, transport: 'webSocket', path: '/apiws'};
+    const tcp = {host: 'media.example.org', port: 443, tls: false, transport: 'tcp'};
+    const both = JSON.stringify([['media.example.org', 443, true, 'webSocket', '/apiws'], ['media.example.org', 443, false, 'tcp', null]]);
+    const listed = await diem.dcSetup({...input, mediaEndpoints: [webSocket, tcp]});
+    check(await media(listed.profile) === both, 'DC creation lists media endpoints');
+    const {7: _, ...rest} = blah(listed.profile);
+    check(equal(encode(rest), encode(blah(created.profile))), 'Media endpoints leave the other fields unchanged');
+    // Setup data without key 7, as an older server sends it, keeps the profile's.
+    const again = {...input, profile: listed.profile, now: later};
+    check(await media((await diem.dcSetup(again)).profile) === both, 'DC renewal keeps media endpoints');
+    check(await media((await diem.dcSetup({...again, mediaEndpoints: null})).profile) === both, 'Null keeps media endpoints');
+    const operated = await diem.identityOperation({...dcRequest, operation: 'renew', profile: listed.profile, now: later}, operator);
+    check(await media(operated.profile) === both, 'User renewal keeps media endpoints');
+    const verified = (await diem.verifyDCProfile('dc.example.org', listed.profile, later, {verify: alice.verify})).mediaEndpoints;
+    check(await media((await diem.dcSetup({...input, now: later, profile: created.profile, mediaEndpoints: verified})).profile) === both,
+      'DC renewal adds media endpoints as verified');
+    const removed = await diem.dcSetup({...again, mediaEndpoints: []});
+    check(!(7 in blah(removed.profile)), 'An empty list removes media endpoints');
+    // Setup data's own key 7 replaces the profile's; the input replaces both.
+    const data = encode({9: ['dc.example.org'], 'com.blahim': {...blah(created.profile),
+      7: [{0: 'files.example.org', 1: 8443, 2: true, 3: 0, 4: null}]}});
+    const fromData = JSON.stringify([['files.example.org', 8443, true, 'tcp', null]]);
+    check(await media((await diem.dcSetup({...input, data, now: later})).profile) === fromData &&
+      await media((await diem.dcSetup({...again, data})).profile) === fromData, 'Setup data lists media endpoints');
+    check(await media((await diem.dcSetup({...again, data, mediaEndpoints: [webSocket, tcp]})).profile) === both,
+      'The input replaces the setup data\'s media endpoints');
+    const eight = Array.from({length: 8}, (_, index) => ({...tcp, host: `media${index}.example.org`}));
+    check(JSON.parse(await media((await diem.dcSetup({...input, now: later, mediaEndpoints: eight})).profile)).length === 8, 'Eight media endpoints');
+    for(const mediaEndpoints of [[tcp, tcp], [{...tcp, host: ''}], [{...tcp, port: 0}], [{...tcp, port: 65_536}],
+      [{...tcp, path: '/apiws'}], [{...webSocket, path: null}]]) {
+      await rejectsWith(() => diem.dcSetup({...input, mediaEndpoints}), 'invalidProfile');
+    }
+    for(const mediaEndpoints of [[...eight, tcp], {}, [null], [{...tcp, port: '443'}], [{...tcp, tls: 1}],
+      [{...tcp, transport: 'http'}], [{...webSocket, path: 1}]]) {
+      await rejectsWith(() => diem.dcSetup({...input, mediaEndpoints}), 'Invalid media');
+    }
+    await rejects(() => diem.dcSetup({...input, data: encode({9: ['dc.example.org'],
+      'com.blahim': {...blah(created.profile), 7: []}})}));
+  }
   for(const lifetimes of [
     {profileLifetime: 0}, {deviceLifetime: 0}, {profileLifetime: -1}, {deviceLifetime: 1.5},
     {profileLifetime: 121 * 86400, deviceLifetime: 120 * 86400},

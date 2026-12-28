@@ -12,10 +12,13 @@ import JavaScriptKit
   /// The encoded identity succession from `profile`'s identity to the crypto object's: the
   /// result is the successor DC's first profile, carrying the record at key 6.
   public let succession: [UInt8]?
+  /// Extra endpoints for file traffic only (key 7), replacing any in `data`; empty removes
+  /// them. When nil, the result lists `data`'s, or else those `profile` already lists.
+  public let mediaEndpoints: [DCEndpointInfo]?
 
   public init(data: [UInt8], profile: [UInt8]?, now: Double,
     profileLifetime: Double, deviceLifetime: Double, removeDevices: [[UInt8]],
-    succession: [UInt8]? = nil) {
+    succession: [UInt8]? = nil, mediaEndpoints: [DCEndpointInfo]? = nil) {
     self.data = data
     self.profile = profile
     self.now = now
@@ -23,6 +26,7 @@ import JavaScriptKit
     self.deviceLifetime = deviceLifetime
     self.removeDevices = removeDevices
     self.succession = succession
+    self.mediaEndpoints = mediaEndpoints
   }
 }
 
@@ -52,6 +56,11 @@ import JavaScriptKit
     let backend = BrowserBackend(now: now, crypto: crypto)
     guard case .dc(var content) = try AnyBlahProfile.Content(fields: ProfileFields(encoding: input.data))
     else { throw BlahError.invalidProfile }
+    if let endpoints = input.mediaEndpoints {
+      content.mediaEndpoints = try endpoints.map { try $0.endpoint() }
+    }
+    // Setup data from a server that does not know key 7 must not drop it silently.
+    let keepsMediaEndpoints = input.mediaEndpoints == nil && content.mediaEndpoints.isEmpty
     // The keys' lengths name their algorithms: a new DC is ML-DSA-87, and an existing one
     // renews with the identity its seed restores until it succeeds.
     let identityKey = try await IdentityPrivateKey(
@@ -73,6 +82,7 @@ import JavaScriptKit
       guard succession.predecessor == old.identityKey, succession.successor == identityKey.publicKey
       else { throw DiemError.identityMismatch }
       content.succession = succession
+      if keepsMediaEndpoints { content.mediaEndpoints = old.mediaEndpoints }
       identity = try await BasicIdentity(content, identityKey: identityKey, deviceKey: deviceKey,
         profileLifetime: profileLifetime, deviceLifetime: deviceLifetime, using: backend)
     } else if let profile = input.profile {
@@ -81,6 +91,7 @@ import JavaScriptKit
       guard content.succession == nil || content.succession == old.content.succession
       else { throw BlahError.invalidProfile }
       content.succession = old.content.succession
+      if keepsMediaEndpoints { content.mediaEndpoints = old.mediaEndpoints }
       identity = try await BasicIdentity.enrolling(deviceKey, in: old, identityKey: identityKey,
         removing: removals, publishing: content,
         profileLifetime: profileLifetime, deviceLifetime: deviceLifetime, using: backend)
