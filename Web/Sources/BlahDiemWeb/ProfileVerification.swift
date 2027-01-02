@@ -107,11 +107,15 @@ import JavaScriptKit
   public let oauth: ApplicationOAuthInfo?
   public let push: ApplicationPushInfo?
   public let versions: [String]?
+  /// `read`, `readWrite`, or nil when user sessions have no access.
+  public let attributeAccess: String?
 
   public init(name: String, downloadURL: String?, bot: ApplicationBotInfo?,
-    oauth: ApplicationOAuthInfo?, push: ApplicationPushInfo?, versions: [String]?) {
+    oauth: ApplicationOAuthInfo?, push: ApplicationPushInfo?, versions: [String]?,
+    attributeAccess: String?) {
     self.name = name; self.downloadURL = downloadURL; self.bot = bot
     self.oauth = oauth; self.push = push; self.versions = versions
+    self.attributeAccess = attributeAccess
   }
 
   init(_ content: ApplicationProfile.Content) {
@@ -133,7 +137,8 @@ import JavaScriptKit
             ApplicationWebPushInfo(proxyURL: $0.proxyURL, vapidPublicKey: $0.vapidPublicKey)
           })
       },
-      versions: content.versions.map { $0.map(String.init) })
+      versions: content.versions.map { $0.map(String.init) },
+      attributeAccess: content.attributeAccess.map(attributeAccessName))
   }
 
   func content(domains: [DomainName]) throws -> ApplicationProfile.Content {
@@ -167,7 +172,8 @@ import JavaScriptKit
               proxyURL: $0.proxyURL, vapidPublicKey: $0.vapidPublicKey)
           })
       },
-      versions: try versions.map { try $0.map(parseVersion) })
+      versions: try versions.map { try $0.map(parseVersion) },
+      attributeAccess: try attributeAccess.map(parseAttributeAccess))
   }
 }
 
@@ -186,6 +192,21 @@ private func clientKeyAlgorithm(_ name: String) throws -> ApplicationProfile.Cli
   case "EdDSA": .edDSA
   case "ES256": .es256
   case "ES384": .es384
+  default: throw BlahError.invalidProfile
+  }
+}
+
+private func attributeAccessName(_ access: ApplicationProfile.AttributeAccess) -> String {
+  switch access {
+  case .read: "read"
+  case .readWrite: "readWrite"
+  }
+}
+
+private func parseAttributeAccess(_ name: String) throws -> ApplicationProfile.AttributeAccess {
+  switch name {
+  case "read": .read
+  case "readWrite": .readWrite
   default: throw BlahError.invalidProfile
   }
 }

@@ -70,7 +70,9 @@ function normalizeApplication(value) {
     }
     versions = [...app.versions];
   }
-  return {name: app.name, downloadURL, bot, oauth, push, versions};
+  const attributeAccess = app.attributeAccess ?? null;
+  if(attributeAccess !== null && typeof attributeAccess !== 'string') throw new TypeError('Invalid application attributeAccess');
+  return {name: app.name, downloadURL, bot, oauth, push, versions, attributeAccess};
 }
 
 /** A DC's media endpoints: null keeps the current ones, an empty list removes them. */

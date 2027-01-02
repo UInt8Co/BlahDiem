@@ -274,12 +274,17 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
       equal(bytes(application.push.webPush.vapidPublicKey), key65), 'Application push');
     const minimal = await publicInfo(await asApplication({2: 'Minimal', 3: null, 4: null, 5: null, 6: null, 7: null}));
     check(minimal.application.downloadURL === null && minimal.application.bot === null && minimal.application.oauth === null &&
-      minimal.application.push === null && minimal.application.versions === null, 'Absent application fields');
+      minimal.application.push === null && minimal.application.versions === null &&
+      minimal.application.attributeAccess === null, 'Absent application fields');
     check((await publicInfo(await asApplication({...full, 7: []}))).application.versions.length === 0, 'Empty versions');
     check((await publicInfo(await asApplication({...full, 7: [-5, 0]}))).application.versions[0] === '-5', 'Negative version');
+    for(const [code, access] of [[1, 'read'], [2, 'readWrite'], [null, null], [0, null], [3, null]]) {
+      check((await publicInfo(await asApplication({...full, 8: code}))).application.attributeAccess === access,
+        `Attribute access ${code}`);
+    }
     check(info.application !== null && (await publicInfo(user.profile)).application === null, 'Content only for applications');
     for(const bad of [{...full, 3: 'http://app.example.org/'}, {...full, 7: [2, 2]}, {...full, 7: [3, 1]},
-      {...full, 2: ''}, {...full, 5: {...full[5], 1: []}}, {...full, 5: {...full[5], 2: [full[5][2][0], full[5][2][0]]}},
+      {...full, 8: 'read'}, {...full, 8: -1}, {...full, 2: ''}, {...full, 5: {...full[5], 1: []}}, {...full, 5: {...full[5], 2: [full[5][2][0], full[5][2][0]]}},
       {...full, 6: {...full[6], 2: {0: 'https://push.example.org/web', 1: key32}}}, {...full, 4: {0: new Uint8Array(31), 1: dc}}]) {
       await rejectsWith(async() => publicInfo(await asApplication(bad)), 'invalidProfile');
     }
@@ -319,7 +324,8 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
       minCreated.domains.length === 1 && minCreated.domains[0] === 'minapp.example.org' &&
       minCreated.application?.name === 'Minimal App' && minCreated.application.downloadURL === null &&
       minCreated.application.bot === null && minCreated.application.oauth === null &&
-      minCreated.application.push === null && minCreated.application.versions === null,
+      minCreated.application.push === null && minCreated.application.versions === null &&
+      minCreated.application.attributeAccess === null && !(8 in content(minCreated.profile)['com.blahim']),
       'Minimal application create without DC fields or profile');
     const minPublic = await publicInfo(minCreated.profile);
     check(minPublic.kind === 'application' && minPublic.id === minCreated.id && minPublic.home === null &&
@@ -346,7 +352,8 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
         },
         webPush: {proxyURL: 'https://push.fullapp.example.org/web', vapidPublicKey: key65}
       },
-      versions: ['-9223372036854775808', '-5', '0', '9223372036854775807']
+      versions: ['-9223372036854775808', '-5', '0', '9223372036854775807'],
+      attributeAccess: 'readWrite'
     };
     const appDomains = ['fullapp.example.org', 'alias.example.org'];
     const fullCreated = await diem.identityOperation({
@@ -360,6 +367,7 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
       equal(bytes(fullCreated.application.oauth.clientKeys[0].publicKey), key97) &&
       equal(bytes(fullCreated.application.push.webPush.vapidPublicKey), key65) &&
       JSON.stringify(fullCreated.application.versions) === JSON.stringify(fullAppInput.versions) &&
+      fullCreated.application.attributeAccess === 'readWrite' && content(fullCreated.profile)['com.blahim'][8] === 2 &&
       JSON.stringify(fullCreated.application) === JSON.stringify(fullVerified.application),
       'Full application create round-trips all fields');
 
@@ -460,6 +468,7 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
     }, seedlessApp);
     check(updatedContent.application?.name === 'Updated App' && updatedContent.application.downloadURL === null &&
       updatedContent.application.versions?.length === 0 &&
+      updatedContent.application.attributeAccess === 'readWrite' &&
       updatedContent.domains.join() === appDomains.join() &&
       content(updatedContent.profile)['com.other.app'] === 'kept' &&
       content(updatedContent.profile)[5] === content(withOtherAppField)[5] + 1,
@@ -468,10 +477,11 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
       operation: 'update', kind: 'application', domain: 'fullapp.example.org',
       profile: updatedContent.profile, now: base.now + 20,
       domains: ['renamed-app.example.org', 'second-app.example.org'],
-      application: {name: 'Renamed App', versions: ['5']}
+      application: {name: 'Renamed App', versions: ['5'], attributeAccess: 'read'}
     }, seedlessApp);
     check(updatedWithDomains.domains.join() === 'renamed-app.example.org,second-app.example.org' &&
-      updatedWithDomains.application?.name === 'Renamed App',
+      updatedWithDomains.application?.name === 'Renamed App' &&
+      updatedWithDomains.application.attributeAccess === 'read',
       'Update with domains replaces domains and content atomically');
     const updatedViaFields = await diem.identityOperation({
       operation: 'update', kind: 'application', domain: 'renamed-app.example.org',
@@ -479,7 +489,8 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
       fields: encode({9: ['fields-updated.example.org'], 'com.blahim': {0: 6, 2: 'Via Fields', 3: null, 4: null, 5: null, 6: null, 7: null}})
     }, seedlessApp);
     check(updatedViaFields.domains.join() === 'fields-updated.example.org' &&
-      updatedViaFields.application?.name === 'Via Fields',
+      updatedViaFields.application?.name === 'Via Fields' &&
+      updatedViaFields.application.attributeAccess === null,
       'Update via raw fields replaces domains and content');
     await rejectsWith(() => diem.identityOperation({
       operation: 'update', kind: 'application', domain: 'fields-updated.example.org',
@@ -691,7 +702,8 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
       {name: 'App', push: {credentialsURL: 123}},
       {name: 'App', push: {credentialsURL: 'https://p.example/', apns: {topic: 1, productionURL: 'https://p.example/', sandboxURL: 'https://p.example/'}}},
       {name: 'App', push: {credentialsURL: 'https://p.example/', webPush: {proxyURL: 'https://p.example/', vapidPublicKey: [256]}}},
-      {name: 'App', versions: [1, 2]}
+      {name: 'App', versions: [1, 2]},
+      {name: 'App', attributeAccess: 2}
     ]) {
       await rejectsTypeError(() => diem.identityOperation({
         operation: 'create', kind: 'application', domain: 'badapp.example.org',
@@ -719,7 +731,9 @@ export async function exerciseProfiles({diem, backend, check, rejects, base, ali
       {name: 'App', versions: ['01']},
       {name: 'App', versions: ['+1']},
       {name: 'App', versions: ['9223372036854775808']},
-      {name: 'App', versions: Array.from({length: 257}, (_, i) => String(i))}
+      {name: 'App', versions: Array.from({length: 257}, (_, i) => String(i))},
+      {name: 'App', attributeAccess: ''},
+      {name: 'App', attributeAccess: 'write'}
     ]) {
       await rejectsWith(() => diem.identityOperation({
         operation: 'create', kind: 'application', domain: 'badapp.example.org',

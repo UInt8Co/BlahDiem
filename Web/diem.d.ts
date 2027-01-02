@@ -74,6 +74,9 @@ export interface ApplicationInfo {
     webPush: {proxyURL: string; vapidPublicKey: number[]} | null;
   } | null;
   versions: string[] | null;
+  /** What user sessions of the application may do with its attributes on peers; `null` (also
+   * for a code this build does not know) is no access. */
+  attributeAccess: 'read' | 'readWrite' | null;
 }
 /** Application content passed to `identityOperation` for `kind: 'application'` on `create`
  * or `update`. `ApplicationInfo` values returned by `verifyProfile` or `identityOperation`
@@ -94,6 +97,8 @@ export interface ApplicationInput {
     webPush?: {proxyURL: string; vapidPublicKey: number[] | Uint8Array} | null;
   } | null;
   versions?: string[] | null;
+  /** Omitted or `null`: user sessions have no access to the application's attributes. */
+  attributeAccess?: 'read' | 'readWrite' | null;
 }
 /** The public MTProto `api_id` (a safe integer at least 0x40000000) and 32-hex `api_hash`. */
 export interface ApplicationWirePair {apiID: number; apiHash: string}

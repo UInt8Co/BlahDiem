@@ -77,8 +77,11 @@ namespace, no challenge proofs and no identity succession: `dc`, `dcDomain` and
 `update` take either `application` (the `ApplicationInput` structure, optionally with
 `domains` — defaulting to `[domain]` on `create` and the profile's existing domains on
 `update`) or raw canonical `ProfileFields` bytes in `fields` (never both, and `fields`
-cannot be combined with `domains`). New application content accepts only `ES384` OAuth
-client keys (`invalidProfile` for `EdDSA` or `ES256`), and `update` works with a device
+cannot be combined with `domains`). `application` replaces the whole content: start from the
+returned `application` to keep what you do not change. Its `attributeAccess` (`'read'`,
+`'readWrite'` or `null`) says what the application's user sessions may do with the attributes
+it stores on peers; omitted or `null` is no access. New application content accepts only
+`ES384` OAuth client keys (`invalidProfile` for `EdDSA` or `ES256`), and `update` works with a device
 signer alone while keeping other Diem applications' fields intact. `inspect`, `renew`,
 `enroll`, `addDevice` and `removeDevice` re-sign stored fields verbatim, so a profile
 published with legacy `EdDSA` or `ES256` client keys can still be renewed, enrolled or
@@ -161,8 +164,8 @@ successor algorithm, or a DC or application profile, is `invalidProfile`.
   verify because the server returns its latest stored profile even after expiry.
   A DC's home is itself, account `777000`, epoch `1`. Hosted profiles may have no home.
   `application` is non-null only for application profiles and holds their decoded
-  content (name, download URL, bot, OAuth client data, push proxies and version
-  boundaries); see `ApplicationInfo` in `diem.d.ts`. OAuth client keys are `ES384`; stored
+  content (name, download URL, bot, OAuth client data, push proxies, version
+  boundaries and attribute access); see `ApplicationInfo` in `diem.d.ts`. OAuth client keys are `ES384`; stored
   profiles may still list `EdDSA` and `ES256` keys, which display but new content refuses.
   Profile verification applies no cutoff: legacy profiles keep verifying for display.
   `recommendedTraits` is non-null only for bot profiles and lists the signed trait slugs.
