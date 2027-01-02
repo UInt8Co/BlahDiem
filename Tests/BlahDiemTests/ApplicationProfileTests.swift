@@ -22,7 +22,7 @@ import Testing
         sandboxURL: "https://push.app.example/apns-sandbox"),
       webPush: .init(proxyURL: "https://push.app.example/web",
         vapidPublicKey: [4] + [UInt8](repeating: 6, count: 64))),
-    versions: [-5, 0, 100, 200, 300])
+    versions: [-5, 0, 100, 200, 300], attributeAccess: .readWrite)
 
   static let legacyKeys: [ApplicationProfile.ClientKey] = [
     .init(keyID: "ed-1", algorithm: .edDSA, rawRepresentation: [UInt8](repeating: 3, count: 32)),
@@ -184,9 +184,69 @@ import Testing
     }
     // Unknown keys are accepted.
     var extended = fields
-    extended.blah[ApplicationProfile.cborKeyVersions + 1] = .text("future")
+    extended.blah[ApplicationProfile.cborKeyAttributeAccess + 1] = .text("future")
     let identity = try await BasicIdentity<ProfileRecord>(extended, using: backend)
     #expect(try ApplicationProfile(record: identity.profile).content == Self.full)
+  }
+
+  @Test func attributeAccessIsAnOptionalCode() async throws {
+    #expect(ApplicationProfile.AttributeAccess.allCases.map(\.rawValue) == [1, 2])
+    let key = ApplicationProfile.cborKeyAttributeAccess
+    #expect(key == 8)
+    var content = ApplicationProfile.Content(domains: [try DomainName("min.example")], name: "M")
+    #expect(content.attributeAccess == nil)
+    for access in ApplicationProfile.AttributeAccess.allCases {
+      content.attributeAccess = access
+      let fields = try ApplicationProfile.fields(for: content)
+      #expect(fields.blah[key] == .unsigned(access.rawValue))
+      #expect(try AnyBlahProfile.Content(fields: fields) == .application(content))
+      // A domain change and renewal keep it.
+      let moved = try ApplicationProfile.content(content, replacingDomains: [DomainName("new.example")])
+      #expect(moved.attributeAccess == access)
+      var identity = try await BasicIdentity<ApplicationProfile>(content, using: backend)
+      #expect(try await identity.renew().content == content)
+      // Removing it removes the key.
+      var closed = content
+      closed.attributeAccess = nil
+      #expect(try await identity.update(closed).record.fields.blah[key] == nil)
+    }
+  }
+
+  /// The bytes were recorded from the encoder before key 8 existed.
+  @Test func profilesWithoutAttributeAccessKeepTheirBytes() throws {
+    let content = ApplicationProfile.Content(domains: [try DomainName("min.example")], name: "M",
+      downloadURL: "https://min.example/", versions: [-5, 10])
+    let encoding = try ApplicationProfile.fields(for: content).encoding
+    let hex = encoding.map { String($0 >> 4, radix: 16) + String($0 & 15, radix: 16) }.joined()
+    #expect(hex == """
+      a209816b6d696e2e6578616d706c656a636f6d2e626c6168696da7000602614d037468747470733a2f2f6d696e\
+      2e6578616d706c652f04f605f606f60782240a
+      """)
+  }
+
+  @Test func unknownAttributeAccessGrantsNothing() async throws {
+    let key = ApplicationProfile.cborKeyAttributeAccess
+    var closed = Self.full
+    closed.attributeAccess = nil
+    var fields = try ApplicationProfile.fields(for: closed)
+    for value: CBOR in [.null, .unsigned(0), .unsigned(3), .unsigned(.max)] {
+      fields.blah[key] = value
+      var identity = try await BasicIdentity<ProfileRecord>(fields, using: backend)
+      let profile = try ApplicationProfile(encoding: identity.profile.encoding)
+      try await profile.verify(using: backend)
+      #expect(profile.content == closed)
+      #expect(try AnyBlahProfile(record: identity.profile).content == .application(closed))
+      // Renewal re-signs the stored value; content built from what was decoded drops it.
+      #expect(try await identity.renew().fields.blah[key] == value)
+      #expect(try ApplicationProfile.fields(for: profile.content).blah[key] == nil)
+    }
+    for value: CBOR in [.negative(-1), .bool(true), .text("read"), .bytes([1]), .array([.unsigned(1)]),
+      .map([:])] {
+      fields.blah[key] = value
+      let identity = try await BasicIdentity<ProfileRecord>(fields, using: backend)
+      #expect(throws: BlahError.invalidProfile) { try ApplicationProfile(record: identity.profile) }
+      #expect(throws: BlahError.invalidProfile) { try AnyBlahProfile(record: identity.profile) }
+    }
   }
 
   @Test func versionRangesAlternateFromEnabled() throws {

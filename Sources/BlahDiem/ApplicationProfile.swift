@@ -1,5 +1,5 @@
 /// An application's public profile: the client software that connects to any DC, its
-/// optional bot, OAuth client data, push proxies and enabled versions.
+/// optional bot, OAuth client data, push proxies, enabled versions and attribute access.
 ///
 /// The identity, not a DC, names the application. Its MTProto `api_id` and `api_hash`
 /// derive from the identity ID; see ``ApplicationWirePair``.
@@ -13,6 +13,7 @@ public struct ApplicationProfile: BlahProfile {
   public static let cborKeyOAuth: UInt64 = cborKeyBot + 1
   public static let cborKeyPush: UInt64 = cborKeyOAuth + 1
   public static let cborKeyVersions: UInt64 = cborKeyPush + 1
+  public static let cborKeyAttributeAccess: UInt64 = cborKeyVersions + 1
 
   public static let maximumNameBytes = 256
   public static let maximumURLBytes = 2048
@@ -165,6 +166,15 @@ public struct ApplicationProfile: BlahProfile {
     }
   }
 
+  /// What ordinary user sessions of the application may do with the attributes it stores on
+  /// peers. Raw values are wire codes.
+  public enum AttributeAccess: UInt64, Hashable, Sendable, CaseIterable {
+    /// User sessions may read the attributes.
+    case read = 1
+    /// User sessions may read and write the attributes.
+    case readWrite = 2
+  }
+
   public struct Content: Hashable, Sendable {
     /// The application's domains. The first names it to DCs and OAuth.
     public var domains: [DomainName]
@@ -178,10 +188,14 @@ public struct ApplicationProfile: BlahProfile {
     /// Strictly increasing version boundaries; see ``isEnabled(version:)``.
     /// `nil` enables every version and an empty list enables none.
     public var versions: [Int64]?
+    /// What user sessions of the application may do with its attributes on peers. `nil`
+    /// gives them no access; a published code this build does not know also decodes as `nil`.
+    public var attributeAccess: AttributeAccess?
 
     public init(
       domains: [DomainName], name: String, downloadURL: String? = nil, bot: Bot? = nil,
-      oauth: OAuth? = nil, push: Push? = nil, versions: [Int64]? = nil
+      oauth: OAuth? = nil, push: Push? = nil, versions: [Int64]? = nil,
+      attributeAccess: AttributeAccess? = nil
     ) {
       self.domains = domains
       self.name = name
@@ -190,6 +204,7 @@ public struct ApplicationProfile: BlahProfile {
       self.oauth = oauth
       self.push = push
       self.versions = versions
+      self.attributeAccess = attributeAccess
     }
 
     /// Whether `version` is enabled. Each boundary starts a range that runs up to the
@@ -217,6 +232,11 @@ public struct ApplicationProfile: BlahProfile {
         value == .null ? nil : try read(value)
       }
       func url(_ value: CBOR) throws(BlahError) -> String { try value.text(e) }
+      var attributeAccess: AttributeAccess?
+      if let value = a[P.cborKeyAttributeAccess], value != .null {
+        // A code from a later version grants nothing here.
+        attributeAccess = AttributeAccess(rawValue: try value.unsigned(e))
+      }
       self.init(
         domains: fields.domains,
         name: try a[P.cborKeyName]!.text(e),
@@ -273,7 +293,8 @@ public struct ApplicationProfile: BlahProfile {
             }
           }
           return versions
-        })
+        },
+        attributeAccess: attributeAccess)
       try validate()
     }
 
@@ -287,7 +308,7 @@ public struct ApplicationProfile: BlahProfile {
         }
         typealias P = ApplicationProfile
         func optional<T>(_ value: T?, _ encode: (T) -> CBOR) -> CBOR { value.map(encode) ?? .null }
-        return HostedRecord.fields(domains: domains, blah: [
+        var blah: [UInt64: CBOR] = [
           P.cborKeyKind: .unsigned(ProfileKind.application.rawValue),
           P.cborKeyName: .text(name),
           P.cborKeyDownloadURL: optional(downloadURL, CBOR.text),
@@ -328,7 +349,11 @@ public struct ApplicationProfile: BlahProfile {
           P.cborKeyVersions: optional(versions) {
             .array($0.map { $0 < 0 ? .negative($0) : .unsigned(UInt64($0)) })
           },
-        ])
+        ]
+        if let attributeAccess {
+          blah[P.cborKeyAttributeAccess] = .unsigned(attributeAccess.rawValue)
+        }
+        return HostedRecord.fields(domains: domains, blah: blah)
       }
     }
 

@@ -54,7 +54,8 @@ Diem owns every integer key of its records. Blah's application ID is `com.blahim
   `[a-z][a-z0-9_]{0,63}`, omitted when empty). A DC map holds client endpoints at 2, BIDCOM endpoints at 3,
   the transport key at 4, the namespace generation at 5 and, in a successor DC, its
   succession record at 6; an application map holds the
-  name at 2, download URL 3, bot 4, OAuth 5, push 6 and versions 7. Each type's
+  name at 2, download URL 3, bot 4, OAuth 5, push 6, versions 7 and, when user
+  sessions have any, their attribute access at 8. Each type's
   `cborKey…` constants name these keys inside the map.
 - **Proofs**: the proof's `"com.blahim"` value is the signed statement's record, so a
   ``BlahProof``'s `statement.encoding` is exactly the bytes the DC issued.
@@ -173,7 +174,18 @@ Push proxy and VAPID public key) and enabled versions. The versions are strictly
 boundaries. Each one starts a range that runs up to the next. The ranges alternate between
 enabled and disabled, starting enabled, so versions below the first boundary are disabled.
 An absent list enables every version and an empty list enables none; see
-``ApplicationProfile/Content/isEnabled(version:)``. ``ApplicationWirePair`` derives
+``ApplicationProfile/Content/isEnabled(version:)``.
+
+An application can store attributes on peers. ``ApplicationProfile/Content/attributeAccess``
+(key 8) says whether its ordinary user sessions may reach them:
+``ApplicationProfile/AttributeAccess/read`` (1) or
+``ApplicationProfile/AttributeAccess/readWrite`` (2). Without the key they have no access.
+Null and an unsigned code the decoder does not know also mean no access, and any other
+value is an invalid profile. Decoders from before the key ignore it. Publishing new content
+or changing the domains writes what was decoded, so it drops an unknown code; renewing and
+changing devices keep it.
+
+``ApplicationWirePair`` derives
 the MTProto `api_id` and `api_hash` from the identity ID. Neither value is secret.
 Derived IDs start at `0x40000000`, above DC-local legacy IDs. Because `api_id` carries only
 30 bits of hash output (~2^15 birthday / ~2^30 preimage collision bound), verifiers must
@@ -281,8 +293,8 @@ the database is the same.
   same hosting.
 
 Applications have no succession: none had a legacy identity, new ones are ML-DSA-87 from
-the start, and an ``ApplicationProfile`` has no field for a record (its key 8 is an unknown
-key). From ``LegacyCutoff`` a legacy application profile is refused outright (see
+the start, and an ``ApplicationProfile`` has no field for a record. From ``LegacyCutoff``
+a legacy application profile is refused outright (see
 <doc:DeviceAuthority#Legacy-cutoff>).
 
 ## Proofs

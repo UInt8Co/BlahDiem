@@ -222,9 +222,23 @@ import Testing
     try samples.valid("application-profile", "app-minimal", await BasicIdentity<ApplicationProfile>(
       .init(domains: [d("min.example")], name: "M", oauth: .init(publicClient: true, redirectURIs: ["com.example.min:/cb"]),
         push: .init(credentialsURL: "https://p.example"), versions: []), using: backend).profile.encoding, decodeApp)
-    // Applications have no succession: a key 8 is an unknown key, ignored.
-    try samples.valid("application-profile", "app-unknown-key-8",
-      app.editingBlah { $0[.unsigned(8)] = .bytes(dcSuccession.encoding) }, decodeApp)
+    // Applications have no succession: a record at the next key is an unknown key, ignored.
+    try samples.valid("application-profile", "app-unknown-key-9",
+      app.editingBlah { $0[.unsigned(9)] = .bytes(dcSuccession.encoding) }, decodeApp)
+    for (label, access) in [("read", ApplicationProfile.AttributeAccess.read), ("read-write", .readWrite)] {
+      var content = full
+      content.attributeAccess = access
+      try samples.valid("application-profile", "app-attribute-access-\(label)",
+        await BasicIdentity<ApplicationProfile>(content, using: backend).profile.encoding, decodeApp)
+    }
+    for (label, value) in [("null", CBOR.null), ("unknown-code", .unsigned(3))] {
+      try samples.valid("application-profile", "app-attribute-access-\(label)",
+        app.editingBlah { $0[.unsigned(8)] = value }, decodeApp)
+    }
+    for (label, value) in [("negative", CBOR.negative(-1)), ("text", .text("read")), ("bool", .bool(true))] {
+      try samples.invalid("application-profile", "app-attribute-access-\(label)",
+        app.editingBlah { $0[.unsigned(8)] = value }, decodeApp)
+    }
     func nested(_ key: UInt64, _ edit: @escaping (inout [CBOR: CBOR]) throws -> Void) throws -> [UInt8] {
       try app.editingBlah { blah in
         var map = try blah[.unsigned(key)]!.mapValue()

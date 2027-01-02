@@ -182,9 +182,9 @@ websocket-path = websocket-path-syntax .and websocket-path-length
 websocket-path-syntax = tstr .regexp "/([!-\"$-.0-\\[\\]-~][!-\"$-\\[\\]-~]*)?"
 websocket-path-length = tstr .size (1..2048)
 
-; Client software that connects to any DC. It has no home and no succession: key 8 and
-; above are unknown keys. Its MTProto api_id and
-; api_hash derive from its identity ID (ApplicationWirePair), not from this map.
+; Client software that connects to any DC. It has no home and no succession. Its
+; MTProto api_id and api_hash derive from its identity ID (ApplicationWirePair), not from
+; this map.
 application-field = {
   0: profile-kind-application,
   ? 1: any,                        ; not used by applications; ignored
@@ -198,7 +198,11 @@ application-field = {
   ; so versions below the first are disabled. Null enables every version; an empty
   ; list enables none.
   7: [0*256 int64] / null,
-  blah-unknown<7>,
+  ; What ordinary user sessions of the application may do with the attributes it stores on
+  ; peers: 1 reads, 2 reads and writes. Absent, null and any other code: no access.
+  ; Encoders write only 1 or 2, and leave the key out for no access.
+  ? 8: uint / null,
+  blah-unknown<8>,
 }
 
 ; The application's bot: an identity hosted by a DC.
